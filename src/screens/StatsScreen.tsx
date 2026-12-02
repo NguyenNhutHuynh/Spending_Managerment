@@ -436,11 +436,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F8FAFC',
-    ...(Platform.OS === 'web'
-      ? {
-          height: '100%',
-        }
-      : {}),
   },
   contentContainer: {
     paddingHorizontal: 16,

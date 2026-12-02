@@ -210,16 +210,13 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
     backgroundColor: Platform.OS === 'web' ? '#F4F6F8' : '#FFFFFF',
-    justifyContent: 'center',
-    overflow: 'hidden',
+    alignItems: 'center',
   },
   appContainer: {
     flex: 1,
     width: '100%',
     maxWidth: 480,
-    alignSelf: 'center',
     backgroundColor: '#FFFFFF',
-    overflow: 'hidden',
     height: '100%',
     ...(Platform.OS === 'web'
       ? {
@@ -233,7 +230,6 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: '#FFFFFF',
-    overflow: 'hidden',
     height: '100%',
   },
   topBar: {
@@ -273,9 +269,7 @@ const styles = StyleSheet.create({
   screenContainer: {
     flex: 1,
     backgroundColor: '#F8FAFC',
-    overflow: 'hidden',
     minHeight: 0,
-    height: '100%',
   },
   bottomBarWrapper: {
     backgroundColor: '#FFFFFF',

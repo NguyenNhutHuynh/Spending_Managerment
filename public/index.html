@@ -43,8 +43,7 @@
 
       /* Đảm bảo toàn bộ viewport full 100% chuẩn native app */
       html,
-      body,
-      #root {
+      body {
         width: 100%;
         height: 100%;
         margin: 0;
@@ -56,9 +55,20 @@
         background-color: #F1F5F9;
       }
 
-      /* Đảm bảo các container cuộn của React Native Web cuộn mượt mà không bị kẹt */
+      #root {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+      }
+
+      /* Cho phép con lăn chuột cuộn mượt mà trên tất cả container cuộn */
       [style*="overflow-y: auto"],
       [style*="overflow: auto"],
+      [style*="overflow-y: scroll"],
       .r-overflowY-eqz5dr {
         -webkit-overflow-scrolling: touch !important;
         touch-action: pan-y !important;
@@ -67,8 +77,8 @@
 
       /* Tùy chỉnh thanh cuộn đẹp mắt trên trình duyệt */
       ::-webkit-scrollbar {
-        width: 6px;
-        height: 6px;
+        width: 8px;
+        height: 8px;
       }
       ::-webkit-scrollbar-thumb {
         background: #CBD5E1;
