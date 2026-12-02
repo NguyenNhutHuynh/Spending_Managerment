@@ -18,6 +18,8 @@ import {
   getCategories,
   addCategory,
   deleteCategory,
+  exportAllDataToJSON,
+  importDataFromJSON,
 } from '../database/db';
 import { Category, TransactionType } from '../types';
 import { formatCurrency } from '../utils/dateCycle';
@@ -81,6 +83,8 @@ export const SettingsScreen: React.FC = () => {
     Boolean(settings.reminder_enabled)
   );
   const [isReminderLoading, setIsReminderLoading] = useState<boolean>(false);
+  const [isBackupLoading, setIsBackupLoading] = useState<boolean>(false);
+  const [isRestoreLoading, setIsRestoreLoading] = useState<boolean>(false);
 
   // Categories state
   const [catTab, setCatTab] = useState<TransactionType>('expense');
@@ -175,6 +179,157 @@ export const SettingsScreen: React.FC = () => {
       Alert.alert('Thành công', `Đã thêm danh mục "${newCatName.trim()}".`);
     } catch (e) {
       Alert.alert('Lỗi', 'Không thể tạo danh mục mới.');
+    }
+  };
+
+  // Hiển thị thông báo tương thích cả Web và Native
+  const showNotice = (title: string, message: string) => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      window.alert(`${title}\n\n${message}`);
+    } else {
+      Alert.alert(title, message);
+    }
+  };
+
+  // Sao lưu toàn bộ dữ liệu ra file JSON
+  const handleBackupJSON = async () => {
+    setIsBackupLoading(true);
+    try {
+      const jsonString = exportAllDataToJSON();
+      const now = new Date();
+      const yyyy = now.getFullYear();
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const dd = String(now.getDate()).padStart(2, '0');
+      const fileName = `chi-tieu-backup-${yyyy}-${mm}-${dd}.json`;
+
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8;' });
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', fileName);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
+        showNotice('Sao lưu thành công', `Đã tải xuống tệp sao lưu ${fileName}.`);
+        return;
+      }
+
+      const FileSystem = require('expo-file-system/legacy');
+      const Sharing = require('expo-sharing');
+
+      const isAvailable = await Sharing.isAvailableAsync();
+      if (!isAvailable) {
+        showNotice('Không hỗ trợ', 'Thiết bị không hỗ trợ tính năng chia sẻ tệp.');
+        return;
+      }
+
+      const baseDir = FileSystem.documentDirectory || FileSystem.cacheDirectory;
+      if (!baseDir) {
+        showNotice('Lỗi', 'Không thể truy cập thư mục lưu tệp cục bộ.');
+        return;
+      }
+
+      const fileUri = `${baseDir}${fileName}`;
+      await FileSystem.writeAsStringAsync(fileUri, jsonString, {
+        encoding: FileSystem.EncodingType.UTF8,
+      });
+
+      await Sharing.shareAsync(fileUri, {
+        mimeType: 'application/json',
+        dialogTitle: 'Sao lưu dữ liệu Quản Lý Chi Tiêu',
+        UTI: 'public.json',
+      });
+    } catch (e: any) {
+      console.error('Lỗi sao lưu JSON:', e);
+      showNotice('Lỗi sao lưu', e?.message || 'Không thể xuất tệp sao lưu JSON.');
+    } finally {
+      setIsBackupLoading(false);
+    }
+  };
+
+  // Thực thi ghi đè dữ liệu từ chuỗi JSON
+  const executeRestore = (jsonString: string) => {
+    try {
+      const result = importDataFromJSON(jsonString);
+      notifyDataChanged();
+      showNotice(
+        'Khôi phục thành công',
+        `Đã khôi phục ${result.categoriesCount} danh mục và ${result.transactionsCount} giao dịch.`
+      );
+    } catch (e: any) {
+      console.error('Lỗi khôi phục JSON:', e);
+      showNotice('Lỗi khôi phục', e?.message || 'Tệp sao lưu không hợp lệ hoặc bị hỏng.');
+    }
+  };
+
+  // Khôi phục dữ liệu từ file JSON
+  const handleRestoreJSON = async () => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.json,application/json';
+      input.onchange = async (event: Event) => {
+        const target = event.target as HTMLInputElement;
+        const file = target.files?.[0];
+        if (!file) return;
+
+        setIsRestoreLoading(true);
+        try {
+          const content = await file.text();
+          const confirmed = window.confirm(
+            'Khôi phục dữ liệu từ tệp này sẽ GHI ĐÈ toàn bộ dữ liệu hiện tại (cài đặt, danh mục, giao dịch). Bạn có chắc chắn muốn tiếp tục?'
+          );
+          if (confirmed) {
+            executeRestore(content);
+          }
+        } catch (e: any) {
+          showNotice('Lỗi đọc tệp', e?.message || 'Không thể đọc nội dung tệp JSON.');
+        } finally {
+          setIsRestoreLoading(false);
+        }
+      };
+      input.click();
+      return;
+    }
+
+    setIsRestoreLoading(true);
+    try {
+      const DocumentPicker = require('expo-document-picker');
+      const FileSystem = require('expo-file-system/legacy');
+
+      const res = await DocumentPicker.getDocumentAsync({
+        type: ['application/json', 'public.json', '*/*'],
+        copyToCacheDirectory: true,
+      });
+
+      if (res.canceled || !res.assets || res.assets.length === 0) {
+        return;
+      }
+
+      const fileUri = res.assets[0].uri;
+      const content = await FileSystem.readAsStringAsync(fileUri, {
+        encoding: FileSystem.EncodingType.UTF8,
+      });
+
+      Alert.alert(
+        'Xác nhận khôi phục',
+        'Khôi phục dữ liệu từ tệp này sẽ GHI ĐÈ toàn bộ dữ liệu hiện tại (cài đặt, danh mục, giao dịch). Bạn có chắc chắn muốn tiếp tục?',
+        [
+          { text: 'Hủy', style: 'cancel' },
+          {
+            text: 'Khôi phục',
+            style: 'destructive',
+            onPress: () => executeRestore(content),
+          },
+        ]
+      );
+    } catch (e: any) {
+      console.error('Lỗi chọn/đọc file khôi phục:', e);
+      showNotice('Lỗi khôi phục', e?.message || 'Không thể đọc tệp sao lưu JSON.');
+    } finally {
+      setIsRestoreLoading(false);
     }
   };
 
@@ -310,6 +465,43 @@ export const SettingsScreen: React.FC = () => {
           </View>
         </View>
       )}
+
+      {/* KHỐI QUẢN LÝ DỮ LIỆU (SAO LƯU & KHÔI PHỤC) */}
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <Ionicons name="cloud-upload-outline" size={20} color="#2563EB" style={{ marginRight: 8 }} />
+          <Text style={styles.cardTitle}>Quản lý dữ liệu</Text>
+        </View>
+        <Text style={styles.settingSubLabel}>
+          Sao lưu toàn bộ cài đặt, danh mục và giao dịch ra tệp JSON để lưu trữ an toàn hoặc chuyển sang thiết bị khác.
+        </Text>
+
+        <View style={styles.dataActionRow}>
+          <TouchableOpacity
+            style={[styles.dataActionBtn, styles.backupBtn, isBackupLoading && styles.btnDisabled]}
+            onPress={handleBackupJSON}
+            disabled={isBackupLoading || isRestoreLoading}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="download-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+            <Text style={styles.dataActionBtnText}>
+              {isBackupLoading ? 'Đang sao lưu...' : 'Sao lưu dữ liệu (.JSON)'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.dataActionBtn, styles.restoreBtn, isRestoreLoading && styles.btnDisabled]}
+            onPress={handleRestoreJSON}
+            disabled={isBackupLoading || isRestoreLoading}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="refresh-outline" size={18} color="#1E293B" style={{ marginRight: 8 }} />
+            <Text style={styles.restoreBtnText}>
+              {isRestoreLoading ? 'Đang khôi phục...' : 'Khôi phục từ file (.JSON)'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
 
       {/* KHỐI QUẢN LÝ DANH MỤC */}
       <View style={styles.card}>
@@ -733,5 +925,38 @@ const styles = StyleSheet.create({
   },
   catDeleteBtn: {
     padding: 6,
+  },
+  dataActionRow: {
+    gap: 10,
+    marginTop: 4,
+  },
+  dataActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 13,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+  },
+  backupBtn: {
+    backgroundColor: '#2563EB',
+  },
+  restoreBtn: {
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  dataActionBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  restoreBtnText: {
+    color: '#1E293B',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  btnDisabled: {
+    opacity: 0.6,
   },
 });

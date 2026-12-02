@@ -461,3 +461,137 @@ export function getWebLast6CyclesSummary(cycleStartDay: number): CycleTrendItem[
   }
   return result;
 }
+
+// ==================== BACKUP & RESTORE (JSON) ====================
+
+export interface BackupPayload {
+  version: number;
+  exportedAt: string;
+  settings: Setting;
+  categories: Category[];
+  transactions: Transaction[];
+}
+
+export function validateBackupPayload(raw: unknown): BackupPayload {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Cấu trúc tệp sao lưu không hợp lệ.');
+  }
+  const obj = raw as Record<string, unknown>;
+
+  if (!obj.settings || typeof obj.settings !== 'object') {
+    throw new Error('Thiếu thông tin cài đặt (settings) trong tệp sao lưu.');
+  }
+  if (!Array.isArray(obj.categories)) {
+    throw new Error('Thiếu danh sách danh mục (categories) trong tệp sao lưu.');
+  }
+  if (!Array.isArray(obj.transactions)) {
+    throw new Error('Thiếu danh sách giao dịch (transactions) trong tệp sao lưu.');
+  }
+
+  const rawSettings = obj.settings as Record<string, unknown>;
+  const cycleStartDay = Math.min(
+    Math.max(1, Math.floor(Number(rawSettings.cycle_start_day) || 1)),
+    28
+  );
+  const settings: Setting = {
+    id: 1,
+    initial_balance: Number(rawSettings.initial_balance) || 0,
+    cycle_start_day: cycleStartDay,
+    reminder_enabled: Number(rawSettings.reminder_enabled) ? 1 : 0,
+  };
+
+  const categories: Category[] = obj.categories.map((c: any, idx: number) => {
+    if (!c || typeof c !== 'object' || typeof c.name !== 'string' || (c.type !== 'income' && c.type !== 'expense')) {
+      throw new Error(`Danh mục tại vị trí ${idx + 1} không hợp lệ.`);
+    }
+    return {
+      id: Number(c.id) || idx + 1,
+      name: c.name.trim(),
+      type: c.type,
+      icon: typeof c.icon === 'string' && c.icon ? c.icon : 'pricetag',
+      color: typeof c.color === 'string' && c.color ? c.color : '#64748B',
+    };
+  });
+
+  const categoryIds = new Set(categories.map((c) => c.id));
+
+  const transactions: Transaction[] = obj.transactions.map((t: any, idx: number) => {
+    if (
+      !t ||
+      typeof t !== 'object' ||
+      (t.type !== 'income' && t.type !== 'expense') ||
+      typeof t.transaction_date !== 'string' ||
+      !Number.isFinite(Number(t.amount))
+    ) {
+      throw new Error(`Giao dịch tại vị trí ${idx + 1} không hợp lệ.`);
+    }
+    const catId = Number(t.category_id);
+    if (!categoryIds.has(catId)) {
+      throw new Error(`Giao dịch #${idx + 1} tham chiếu danh mục không tồn tại (ID: ${catId}).`);
+    }
+    return {
+      id: Number(t.id) || idx + 1,
+      category_id: catId,
+      amount: Number(t.amount),
+      type: t.type,
+      note: typeof t.note === 'string' ? t.note : '',
+      transaction_date: t.transaction_date,
+      created_at: typeof t.created_at === 'string' ? t.created_at : new Date().toISOString(),
+    };
+  });
+
+  return {
+    version: Number(obj.version) || 1,
+    exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
+    settings,
+    categories,
+    transactions,
+  };
+}
+
+export function exportWebAllDataToJSON(): string {
+  const settings = getWebSettings();
+  const categories = getWebCategories();
+  const rawTx = getStorageItem(TRANSACTIONS_KEY);
+  let transactions: Transaction[] = [];
+  if (rawTx) {
+    try {
+      transactions = JSON.parse(rawTx);
+    } catch {
+      transactions = [];
+    }
+  }
+
+  const payload: BackupPayload = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    settings,
+    categories,
+    transactions,
+  };
+
+  return JSON.stringify(payload, null, 2);
+}
+
+export function importWebDataFromJSON(jsonString: string): {
+  categoriesCount: number;
+  transactionsCount: number;
+} {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonString);
+  } catch {
+    throw new Error('Tệp không phải định dạng JSON hợp lệ.');
+  }
+
+  const validData = validateBackupPayload(parsed);
+
+  setStorageItem(SETTINGS_KEY, JSON.stringify(validData.settings));
+  setStorageItem(CATEGORIES_KEY, JSON.stringify(validData.categories));
+  setStorageItem(TRANSACTIONS_KEY, JSON.stringify(validData.transactions));
+
+  return {
+    categoriesCount: validData.categories.length,
+    transactionsCount: validData.transactions.length,
+  };
+}

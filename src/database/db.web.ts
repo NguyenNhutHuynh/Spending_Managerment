@@ -129,3 +129,14 @@ export function getCategoryBreakdown(
 export function getLast6CyclesSummary(cycleStartDay: number): CycleTrendItem[] {
   return storageAdapter.getWebLast6CyclesSummary(cycleStartDay);
 }
+
+export function exportAllDataToJSON(): string {
+  return storageAdapter.exportWebAllDataToJSON();
+}
+
+export function importDataFromJSON(jsonString: string): {
+  categoriesCount: number;
+  transactionsCount: number;
+} {
+  return storageAdapter.importWebDataFromJSON(jsonString);
+}
