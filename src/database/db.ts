@@ -37,10 +37,10 @@ export function initDatabase(): void {
 
   const db = getDb();
 
-  // Bật chế độ FOREIGN KEY và WAL
-  db.execSync('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
+  // Bật FOREIGN KEY, ghi đồng bộ trực tiếp xuống file .db (tránh mất dữ liệu khi tắt app đột ngột)
+  db.execSync('PRAGMA foreign_keys = ON; PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;');
 
-  // Tạo các bảng
+  // Tạo các bảng (chỉ tạo nếu chưa tồn tại, không bao giờ xóa dữ liệu cũ)
   db.execSync(`
     CREATE TABLE IF NOT EXISTS settings (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -75,45 +75,52 @@ export function initDatabase(): void {
     // Cột đã tồn tại, bỏ qua
   }
 
-  // Seed settings mặc định
-  db.runSync(`
-    INSERT OR IGNORE INTO settings (id, initial_balance, cycle_start_day)
-    VALUES (1, 0, 1);
-  `);
+  // Chỉ seed settings mặc định khi bảng settings thực sự trống (COUNT(*) === 0)
+  const settingsCount = db.getFirstSync<{ count: number }>(
+    'SELECT COUNT(*) as count FROM settings;'
+  );
+  if (!settingsCount || settingsCount.count === 0) {
+    db.runSync(
+      `INSERT OR IGNORE INTO settings (id, initial_balance, cycle_start_day, reminder_enabled)
+       VALUES (1, 0, 1, 0);`
+    );
+  }
 
-  // Kiểm tra và seed categories mặc định nếu bảng trống (6 danh mục)
+  // Kiểm tra và seed categories mặc định chỉ khi bảng trống (COUNT(*) === 0)
   const catCount = db.getFirstSync<{ count: number }>(
     'SELECT COUNT(*) as count FROM categories;'
   );
 
   if (!catCount || catCount.count === 0) {
-    // 4 Danh mục chi tiêu mặc định
-    db.runSync(
-      `INSERT INTO categories (name, type, icon, color) VALUES (?, ?, ?, ?)`,
-      ['Ăn uống', 'expense', 'fast-food', '#FF7043']
-    );
-    db.runSync(
-      `INSERT INTO categories (name, type, icon, color) VALUES (?, ?, ?, ?)`,
-      ['Di chuyển', 'expense', 'car', '#42A5F5']
-    );
-    db.runSync(
-      `INSERT INTO categories (name, type, icon, color) VALUES (?, ?, ?, ?)`,
-      ['Mua sắm', 'expense', 'cart', '#AB47BC']
-    );
-    db.runSync(
-      `INSERT INTO categories (name, type, icon, color) VALUES (?, ?, ?, ?)`,
-      ['Hóa đơn', 'expense', 'receipt', '#FFA726']
-    );
+    db.withTransactionSync(() => {
+      // 4 Danh mục chi tiêu mặc định
+      db.runSync(
+        `INSERT INTO categories (name, type, icon, color) VALUES (?, ?, ?, ?)`,
+        ['Ăn uống', 'expense', 'fast-food', '#FF7043']
+      );
+      db.runSync(
+        `INSERT INTO categories (name, type, icon, color) VALUES (?, ?, ?, ?)`,
+        ['Di chuyển', 'expense', 'car', '#42A5F5']
+      );
+      db.runSync(
+        `INSERT INTO categories (name, type, icon, color) VALUES (?, ?, ?, ?)`,
+        ['Mua sắm', 'expense', 'cart', '#AB47BC']
+      );
+      db.runSync(
+        `INSERT INTO categories (name, type, icon, color) VALUES (?, ?, ?, ?)`,
+        ['Hóa đơn', 'expense', 'receipt', '#FFA726']
+      );
 
-    // 2 Danh mục thu nhập mặc định
-    db.runSync(
-      `INSERT INTO categories (name, type, icon, color) VALUES (?, ?, ?, ?)`,
-      ['Tiền lương', 'income', 'wallet', '#66BB6A']
-    );
-    db.runSync(
-      `INSERT INTO categories (name, type, icon, color) VALUES (?, ?, ?, ?)`,
-      ['Thưởng/Khác', 'income', 'gift', '#26A69A']
-    );
+      // 2 Danh mục thu nhập mặc định
+      db.runSync(
+        `INSERT INTO categories (name, type, icon, color) VALUES (?, ?, ?, ?)`,
+        ['Tiền lương', 'income', 'wallet', '#66BB6A']
+      );
+      db.runSync(
+        `INSERT INTO categories (name, type, icon, color) VALUES (?, ?, ?, ?)`,
+        ['Thưởng/Khác', 'income', 'gift', '#26A69A']
+      );
+    });
   }
 }
 
@@ -505,4 +512,97 @@ export function getLast6CyclesSummary(cycleStartDay: number): CycleTrendItem[] {
     });
   }
   return result;
+}
+
+// ==================== BACKUP & RESTORE (JSON) ====================
+
+/**
+ * Xuất toàn bộ dữ liệu (settings, categories, transactions) thành chuỗi JSON
+ */
+export function exportAllDataToJSON(): string {
+  if (Platform.OS === 'web') {
+    return storageAdapter.exportWebAllDataToJSON();
+  }
+
+  const db = getDb();
+  const settings = getSettings();
+  const categories = db.getAllSync<Category>('SELECT * FROM categories ORDER BY id ASC;');
+  const transactions = db.getAllSync<Transaction>(
+    'SELECT id, category_id, amount, type, note, transaction_date, created_at FROM transactions ORDER BY id ASC;'
+  );
+
+  const payload: storageAdapter.BackupPayload = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    settings,
+    categories,
+    transactions,
+  };
+
+  return JSON.stringify(payload, null, 2);
+}
+
+/**
+ * Kiểm tra cấu trúc JSON hợp lệ và ghi đè toàn bộ dữ liệu vào Database
+ */
+export function importDataFromJSON(jsonString: string): {
+  categoriesCount: number;
+  transactionsCount: number;
+} {
+  if (Platform.OS === 'web') {
+    return storageAdapter.importWebDataFromJSON(jsonString);
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonString);
+  } catch {
+    throw new Error('Tệp không phải định dạng JSON hợp lệ.');
+  }
+
+  const validData = storageAdapter.validateBackupPayload(parsed);
+  const db = getDb();
+
+  db.withTransactionSync(() => {
+    db.execSync('DELETE FROM transactions;');
+    db.execSync('DELETE FROM categories;');
+    db.execSync('DELETE FROM settings;');
+
+    db.runSync(
+      `INSERT INTO settings (id, initial_balance, cycle_start_day, reminder_enabled) VALUES (?, ?, ?, ?);`,
+      [
+        1,
+        validData.settings.initial_balance,
+        validData.settings.cycle_start_day,
+        validData.settings.reminder_enabled ?? 0,
+      ]
+    );
+
+    for (const cat of validData.categories) {
+      db.runSync(
+        `INSERT INTO categories (id, name, type, icon, color) VALUES (?, ?, ?, ?, ?);`,
+        [cat.id, cat.name, cat.type, cat.icon, cat.color]
+      );
+    }
+
+    for (const tx of validData.transactions) {
+      db.runSync(
+        `INSERT INTO transactions (id, category_id, amount, type, note, transaction_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?);`,
+        [
+          tx.id,
+          tx.category_id,
+          tx.amount,
+          tx.type,
+          tx.note || '',
+          tx.transaction_date,
+          tx.created_at || new Date().toISOString(),
+        ]
+      );
+    }
+  });
+
+  return {
+    categoriesCount: validData.categories.length,
+    transactionsCount: validData.transactions.length,
+  };
 }
