@@ -76,6 +76,9 @@ export const SettingsScreen: React.FC = () => {
   const [initialBalanceInput, setInitialBalanceInput] = useState<string>(
     settings.initial_balance.toString()
   );
+  const [monthlyBudgetInput, setMonthlyBudgetInput] = useState<string>(
+    (settings.monthly_budget ?? 0).toString()
+  );
   const [cycleStartDay, setCycleStartDay] = useState<number>(settings.cycle_start_day);
 
   // Reminder notification state
@@ -98,6 +101,7 @@ export const SettingsScreen: React.FC = () => {
 
   useEffect(() => {
     setInitialBalanceInput(settings.initial_balance.toString());
+    setMonthlyBudgetInput((settings.monthly_budget ?? 0).toString());
     setCycleStartDay(settings.cycle_start_day);
     setReminderEnabled(Boolean(settings.reminder_enabled));
   }, [settings]);
@@ -116,17 +120,18 @@ export const SettingsScreen: React.FC = () => {
     loadCategories();
   }, [catTab, dataVersion]);
 
-  // Lưu cài đặt chung (Số dư & Chu kỳ)
+  // Lưu cài đặt chung (Số dư, Hạn mức & Chu kỳ)
   const handleSaveSettings = () => {
     const balanceNum = parseFloat(initialBalanceInput.replace(/[^0-9.-]/g, '')) || 0;
+    const budgetNum = Math.max(0, parseFloat(monthlyBudgetInput.replace(/[^0-9]/g, '')) || 0);
     const day = Math.min(Math.max(1, cycleStartDay), 28);
 
     try {
-      updateSettings(balanceNum, day);
+      updateSettings(balanceNum, day, budgetNum);
       notifyDataChanged();
-      Alert.alert('Thành công', 'Đã lưu cấu hình cài đặt.');
+      showNotice('Thành công', 'Đã lưu cấu hình cài đặt.');
     } catch (e) {
-      Alert.alert('Lỗi', 'Không thể lưu cài đặt.');
+      showNotice('Lỗi', 'Không thể lưu cài đặt.');
     }
   };
 
@@ -394,6 +399,59 @@ export const SettingsScreen: React.FC = () => {
             <Text style={styles.currencyBadge}>
               {formatCurrency(parseFloat(initialBalanceInput) || 0)}
             </Text>
+          </View>
+        </View>
+
+        {/* Hạn mức chi tiêu mỗi chu kỳ */}
+        <View style={styles.settingItem}>
+          <Text style={styles.settingLabel}>Hạn mức chi tiêu mỗi chu kỳ (VNĐ)</Text>
+          <Text style={styles.settingSubLabel}>
+            Đặt mục tiêu chi tiêu tối đa trong kỳ để app cảnh báo & tính mức chi an toàn mỗi ngày (0 = không giới hạn)
+          </Text>
+          <View style={styles.inputRow}>
+            <TextInput
+              style={styles.textInput}
+              keyboardType="numeric"
+              value={monthlyBudgetInput}
+              onChangeText={(text) => {
+                const clean = text.replace(/[^0-9]/g, '');
+                setMonthlyBudgetInput(clean);
+              }}
+              placeholder="0"
+              placeholderTextColor="#94A3B8"
+            />
+            <Text style={styles.currencyBadge}>
+              {(parseFloat(monthlyBudgetInput) || 0) > 0
+                ? formatCurrency(parseFloat(monthlyBudgetInput) || 0)
+                : 'Không giới hạn'}
+            </Text>
+          </View>
+          <View style={styles.quickBudgetRow}>
+            {[
+              { label: 'Không giới hạn', value: '0' },
+              { label: '3 triệu', value: '3000000' },
+              { label: '5 triệu', value: '5000000' },
+              { label: '10 triệu', value: '10000000' },
+            ].map((preset) => {
+              const isSelected = (monthlyBudgetInput || '0') === preset.value;
+              return (
+                <TouchableOpacity
+                  key={preset.value}
+                  style={[styles.quickBudgetChip, isSelected && styles.quickBudgetChipActive]}
+                  onPress={() => setMonthlyBudgetInput(preset.value)}
+                  activeOpacity={0.7}
+                >
+                  <Text
+                    style={[
+                      styles.quickBudgetChipText,
+                      isSelected && styles.quickBudgetChipTextActive,
+                    ]}
+                  >
+                    {preset.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
         </View>
 
@@ -958,5 +1016,31 @@ const styles = StyleSheet.create({
   },
   btnDisabled: {
     opacity: 0.6,
+  },
+  quickBudgetRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  quickBudgetChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  quickBudgetChipActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#2563EB',
+  },
+  quickBudgetChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  quickBudgetChipTextActive: {
+    color: '#2563EB',
   },
 });

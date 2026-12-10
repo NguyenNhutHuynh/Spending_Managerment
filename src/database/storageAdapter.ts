@@ -50,6 +50,7 @@ export function initWebStorage(): void {
       initial_balance: 0,
       cycle_start_day: 1,
       reminder_enabled: 0,
+      monthly_budget: 0,
     };
     setStorageItem(SETTINGS_KEY, JSON.stringify(defaultSettings));
   }
@@ -87,21 +88,28 @@ export function getWebSettings(): Setting {
         initial_balance: Number(parsed.initial_balance) || 0,
         cycle_start_day: Number(parsed.cycle_start_day) || 1,
         reminder_enabled: Number(parsed.reminder_enabled) || 0,
+        monthly_budget: Math.max(0, Number(parsed.monthly_budget) || 0),
       };
     } catch {
       // Bỏ qua lỗi parse
     }
   }
-  return { id: 1, initial_balance: 0, cycle_start_day: 1, reminder_enabled: 0 };
+  return { id: 1, initial_balance: 0, cycle_start_day: 1, reminder_enabled: 0, monthly_budget: 0 };
 }
 
-export function updateWebSettings(initialBalance: number, cycleStartDay: number): void {
+export function updateWebSettings(
+  initialBalance: number,
+  cycleStartDay: number,
+  monthlyBudget?: number
+): void {
   const current = getWebSettings();
   const validStartDay = Math.min(Math.max(1, Math.floor(cycleStartDay || 1)), 28);
   const updated: Setting = {
     ...current,
     initial_balance: initialBalance,
     cycle_start_day: validStartDay,
+    monthly_budget:
+      monthlyBudget !== undefined ? Math.max(0, Number(monthlyBudget) || 0) : current.monthly_budget ?? 0,
   };
   setStorageItem(SETTINGS_KEY, JSON.stringify(updated));
 }
@@ -498,6 +506,7 @@ export function validateBackupPayload(raw: unknown): BackupPayload {
     initial_balance: Number(rawSettings.initial_balance) || 0,
     cycle_start_day: cycleStartDay,
     reminder_enabled: Number(rawSettings.reminder_enabled) ? 1 : 0,
+    monthly_budget: Math.max(0, Number(rawSettings.monthly_budget) || 0),
   };
 
   const categories: Category[] = obj.categories.map((c: any, idx: number) => {

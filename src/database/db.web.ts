@@ -23,8 +23,12 @@ export function getSettings(): Setting {
   return storageAdapter.getWebSettings();
 }
 
-export function updateSettings(initialBalance: number, cycleStartDay: number): void {
-  storageAdapter.updateWebSettings(initialBalance, cycleStartDay);
+export function updateSettings(
+  initialBalance: number,
+  cycleStartDay: number,
+  monthlyBudget?: number
+): void {
+  storageAdapter.updateWebSettings(initialBalance, cycleStartDay, monthlyBudget);
 }
 
 export function updateReminderSetting(enabled: boolean): void {

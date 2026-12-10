@@ -75,14 +75,21 @@ export function initDatabase(): void {
     // Cột đã tồn tại, bỏ qua
   }
 
+  // Migration an toàn cho cột monthly_budget nếu database cũ chưa có
+  try {
+    db.execSync('ALTER TABLE settings ADD COLUMN monthly_budget REAL DEFAULT 0;');
+  } catch {
+    // Cột đã tồn tại, bỏ qua
+  }
+
   // Chỉ seed settings mặc định khi bảng settings thực sự trống (COUNT(*) === 0)
   const settingsCount = db.getFirstSync<{ count: number }>(
     'SELECT COUNT(*) as count FROM settings;'
   );
   if (!settingsCount || settingsCount.count === 0) {
     db.runSync(
-      `INSERT OR IGNORE INTO settings (id, initial_balance, cycle_start_day, reminder_enabled)
-       VALUES (1, 0, 1, 0);`
+      `INSERT OR IGNORE INTO settings (id, initial_balance, cycle_start_day, reminder_enabled, monthly_budget)
+       VALUES (1, 0, 1, 0, 0);`
     );
   }
 
@@ -136,21 +143,31 @@ export function getSettings(): Setting {
     return {
       ...setting,
       reminder_enabled: setting.reminder_enabled ?? 0,
+      monthly_budget: setting.monthly_budget ?? 0,
     };
   }
-  return { id: 1, initial_balance: 0, cycle_start_day: 1, reminder_enabled: 0 };
+  return { id: 1, initial_balance: 0, cycle_start_day: 1, reminder_enabled: 0, monthly_budget: 0 };
 }
 
-export function updateSettings(initialBalance: number, cycleStartDay: number): void {
+export function updateSettings(
+  initialBalance: number,
+  cycleStartDay: number,
+  monthlyBudget?: number
+): void {
   if (Platform.OS === 'web') {
-    storageAdapter.updateWebSettings(initialBalance, cycleStartDay);
+    storageAdapter.updateWebSettings(initialBalance, cycleStartDay, monthlyBudget);
     return;
   }
   const db = getDb();
   const validStartDay = Math.min(Math.max(1, Math.floor(cycleStartDay || 1)), 28);
+  const current = getSettings();
+  const validBudget =
+    monthlyBudget !== undefined
+      ? Math.max(0, Number(monthlyBudget) || 0)
+      : current.monthly_budget ?? 0;
   db.runSync(
-    `UPDATE settings SET initial_balance = ?, cycle_start_day = ? WHERE id = 1;`,
-    [initialBalance, validStartDay]
+    `UPDATE settings SET initial_balance = ?, cycle_start_day = ?, monthly_budget = ? WHERE id = 1;`,
+    [initialBalance, validStartDay, validBudget]
   );
 }
 
@@ -569,12 +586,13 @@ export function importDataFromJSON(jsonString: string): {
     db.execSync('DELETE FROM settings;');
 
     db.runSync(
-      `INSERT INTO settings (id, initial_balance, cycle_start_day, reminder_enabled) VALUES (?, ?, ?, ?);`,
+      `INSERT INTO settings (id, initial_balance, cycle_start_day, reminder_enabled, monthly_budget) VALUES (?, ?, ?, ?, ?);`,
       [
         1,
         validData.settings.initial_balance,
         validData.settings.cycle_start_day,
         validData.settings.reminder_enabled ?? 0,
+        validData.settings.monthly_budget ?? 0,
       ]
     );
 

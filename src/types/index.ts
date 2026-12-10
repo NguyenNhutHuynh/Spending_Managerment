@@ -5,6 +5,7 @@ export interface Setting {
   initial_balance: number;
   cycle_start_day: number;
   reminder_enabled?: number;
+  monthly_budget?: number;
 }
 
 export interface Category {

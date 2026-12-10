@@ -14,6 +14,9 @@ interface AppContextType {
   editingTransaction: Transaction | null;
   setEditingTransaction: (transaction: Transaction | null) => void;
   startEditTransaction: (transaction: Transaction) => void;
+  duplicatingTransaction: Transaction | null;
+  setDuplicatingTransaction: (transaction: Transaction | null) => void;
+  startDuplicateTransaction: (transaction: Transaction) => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -22,11 +25,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [dataVersion, setDataVersion] = useState<number>(0);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
+  const [duplicatingTransaction, setDuplicatingTransaction] = useState<Transaction | null>(null);
   const [settings, setSettings] = useState<Setting>({
     id: 1,
     initial_balance: 0,
     cycle_start_day: 1,
     reminder_enabled: 0,
+    monthly_budget: 0,
   });
 
   const reloadSettings = useCallback(() => {
@@ -44,7 +49,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [reloadSettings]);
 
   const startEditTransaction = useCallback((transaction: Transaction) => {
+    setDuplicatingTransaction(null);
     setEditingTransaction(transaction);
+    setActiveTab('add');
+  }, []);
+
+  const startDuplicateTransaction = useCallback((transaction: Transaction) => {
+    setEditingTransaction(null);
+    setDuplicatingTransaction(transaction);
     setActiveTab('add');
   }, []);
 
@@ -64,6 +76,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         editingTransaction,
         setEditingTransaction,
         startEditTransaction,
+        duplicatingTransaction,
+        setDuplicatingTransaction,
+        startDuplicateTransaction,
       }}
     >
       {children}

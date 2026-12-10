@@ -22,10 +22,18 @@ import { calculateCycle, formatCurrency, formatDateDisplay } from '../utils/date
 import { Transaction, TransactionType } from '../types';
 
 export const HomeScreen: React.FC = () => {
-  const { dataVersion, notifyDataChanged, settings, setActiveTab, startEditTransaction } = useApp();
+  const {
+    dataVersion,
+    notifyDataChanged,
+    settings,
+    setActiveTab,
+    startEditTransaction,
+    startDuplicateTransaction,
+  } = useApp();
 
   const [offsetMonths, setOffsetMonths] = useState<number>(0);
   const [filterType, setFilterType] = useState<TransactionType | 'all'>('all');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<number | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [isBalanceHidden, setIsBalanceHidden] = useState<boolean>(false);
@@ -82,48 +90,111 @@ export const HomeScreen: React.FC = () => {
   };
 
   const handleDelete = (id: number, note?: string) => {
-    Alert.alert(
-      'Xóa giao dịch',
-      `Bạn có chắc chắn muốn xóa giao dịch ${note ? `"${note}"` : 'này'} không?`,
-      [
-        { text: 'Hủy', style: 'cancel' },
-        {
-          text: 'Xóa',
-          style: 'destructive',
-          onPress: () => {
-            try {
-              deleteTransaction(id);
-              notifyDataChanged();
-            } catch (e) {
-              Alert.alert('Lỗi', 'Không thể xóa giao dịch.');
-            }
-          },
+    const confirmMsg = `Bạn có chắc chắn muốn xóa giao dịch ${note ? `"${note}"` : 'này'} không?`;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      if (window.confirm(confirmMsg)) {
+        try {
+          deleteTransaction(id);
+          notifyDataChanged();
+        } catch {
+          window.alert('Không thể xóa giao dịch.');
+        }
+      }
+      return;
+    }
+
+    Alert.alert('Xóa giao dịch', confirmMsg, [
+      { text: 'Hủy', style: 'cancel' },
+      {
+        text: 'Xóa',
+        style: 'destructive',
+        onPress: () => {
+          try {
+            deleteTransaction(id);
+            notifyDataChanged();
+          } catch (e) {
+            Alert.alert('Lỗi', 'Không thể xóa giao dịch.');
+          }
         },
-      ]
-    );
+      },
+    ]);
   };
 
-  // Tính phần trăm chi tiêu so với thu nhập trong kỳ
-  const expensePercentage = useMemo(() => {
-    if (cycleSummary.totalIncome <= 0) {
-      return cycleSummary.totalExpense > 0 ? 100 : 0;
+  // Danh sách danh mục xuất hiện trong chu kỳ để lọc nhanh
+  const availableCategories = useMemo(() => {
+    const map = new Map<number, { id: number; name: string; color: string }>();
+    for (const tx of transactions) {
+      if (!map.has(tx.category_id)) {
+        map.set(tx.category_id, {
+          id: tx.category_id,
+          name: tx.category_name || (tx.type === 'income' ? 'Thu nhập' : 'Chi tiêu'),
+          color: tx.category_color || '#64748B',
+        });
+      }
     }
-    const percent = Math.min(
-      100,
-      Math.round((cycleSummary.totalExpense / cycleSummary.totalIncome) * 100)
-    );
-    return percent;
-  }, [cycleSummary.totalIncome, cycleSummary.totalExpense]);
+    return Array.from(map.values());
+  }, [transactions]);
+
+  // Danh sách giao dịch sau khi lọc theo danh mục
+  const displayedTransactions = useMemo(() => {
+    if (selectedCategoryId === 'all') return transactions;
+    return transactions.filter((tx) => tx.category_id === selectedCategoryId);
+  }, [transactions, selectedCategoryId]);
+
+  // Tính phần trăm & dự báo hạn mức chi tiêu chu kỳ
+  const monthlyBudget = settings.monthly_budget ?? 0;
+  const hasBudget = monthlyBudget > 0;
+
+  const budgetStats = useMemo(() => {
+    if (!hasBudget) {
+      const percent =
+        cycleSummary.totalIncome <= 0
+          ? cycleSummary.totalExpense > 0
+            ? 100
+            : 0
+          : Math.min(100, Math.round((cycleSummary.totalExpense / cycleSummary.totalIncome) * 100));
+      return {
+        percent,
+        rawPercent: percent,
+        remaining: 0,
+        isOver: cycleSummary.totalExpense > cycleSummary.totalIncome && cycleSummary.totalIncome > 0,
+        daysRemaining: 0,
+        dailySafeSpend: 0,
+      };
+    }
+
+    const rawPercent = Math.round((cycleSummary.totalExpense / monthlyBudget) * 100);
+    const percent = Math.min(100, rawPercent);
+    const remaining = monthlyBudget - cycleSummary.totalExpense;
+    const isOver = remaining < 0;
+
+    const nowMs = Date.now();
+    const daysRemaining = cycle.isCurrentCycle
+      ? Math.max(1, Math.ceil((cycle.endDate.getTime() - nowMs) / (1000 * 60 * 60 * 24)))
+      : 0;
+    const dailySafeSpend =
+      !isOver && cycle.isCurrentCycle && daysRemaining > 0
+        ? Math.floor(remaining / daysRemaining)
+        : 0;
+
+    return {
+      percent,
+      rawPercent,
+      remaining,
+      isOver,
+      daysRemaining,
+      dailySafeSpend,
+    };
+  }, [hasBudget, monthlyBudget, cycleSummary.totalExpense, cycleSummary.totalIncome, cycle.isCurrentCycle, cycle.endDate]);
 
   // Màu sắc thanh tiến độ
   const progressColor = useMemo(() => {
-    if (cycleSummary.totalExpense > cycleSummary.totalIncome && cycleSummary.totalIncome > 0) {
-      return '#EF5350'; // Đỏ: vượt ngân sách
+    if (budgetStats.isOver || budgetStats.rawPercent >= 90) {
+      return '#EF5350'; // Đỏ: vượt hoặc sắp chạm trần
     }
-    if (expensePercentage >= 90) return '#EF5350'; // Đỏ
-    if (expensePercentage >= 70) return '#FFA726'; // Vàng cam
-    return '#4CAF50'; // Xanh lá an toàn
-  }, [expensePercentage, cycleSummary.totalExpense, cycleSummary.totalIncome]);
+    if (budgetStats.rawPercent >= 70) return '#FFA726'; // Vàng cam
+    return '#10B981'; // Xanh lá an toàn
+  }, [budgetStats.isOver, budgetStats.rawPercent]);
 
   return (
     <ScrollView
@@ -250,28 +321,69 @@ export const HomeScreen: React.FC = () => {
             </Text>
           </View>
 
-          {/* PROGRESS BAR */}
+          {/* PROGRESS BAR & HẠN MỨC CHI TIÊU */}
           <View style={styles.progressBarWrapper}>
             <View style={styles.progressLabelRow}>
               <Text style={styles.progressHint}>
-                {cycleSummary.totalIncome > 0
-                  ? `Đã chi ${expensePercentage}% thu nhập kỳ này`
+                {hasBudget
+                  ? `Hạn mức kỳ: ${formatCurrency(monthlyBudget)}`
+                  : cycleSummary.totalIncome > 0
+                  ? `Đã chi ${budgetStats.percent}% thu nhập kỳ này`
                   : cycleSummary.totalExpense > 0
                   ? 'Chi tiêu khi chưa có thu trong kỳ'
                   : 'Chưa có khoản thu/chi'}
               </Text>
               <Text style={[styles.progressPercentText, { color: progressColor }]}>
-                {expensePercentage}%
+                {budgetStats.rawPercent}%
               </Text>
             </View>
             <View style={styles.progressBarTrack}>
               <View
                 style={[
                   styles.progressBarFill,
-                  { width: `${expensePercentage}%`, backgroundColor: progressColor },
+                  { width: `${budgetStats.percent}%`, backgroundColor: progressColor },
                 ]}
               />
             </View>
+
+            {hasBudget ? (
+              <View
+                style={[
+                  styles.budgetInsightBox,
+                  budgetStats.isOver ? styles.budgetInsightOver : styles.budgetInsightSafe,
+                ]}
+              >
+                <Ionicons
+                  name={budgetStats.isOver ? 'warning-outline' : 'shield-checkmark-outline'}
+                  size={15}
+                  color={budgetStats.isOver ? '#DC2626' : '#047857'}
+                  style={{ marginRight: 6 }}
+                />
+                <Text
+                  style={[
+                    styles.budgetInsightText,
+                    { color: budgetStats.isOver ? '#B91C1C' : '#065F46' },
+                  ]}
+                >
+                  {budgetStats.isOver
+                    ? `Đã vượt hạn mức ${formatCurrency(Math.abs(budgetStats.remaining))}`
+                    : cycle.isCurrentCycle
+                    ? `Còn ${formatCurrency(budgetStats.remaining)} • An toàn ~${formatCurrency(budgetStats.dailySafeSpend)}/ngày (${budgetStats.daysRemaining} ngày)`
+                    : `Còn dư ${formatCurrency(budgetStats.remaining)} so với hạn mức`}
+                </Text>
+              </View>
+            ) : (
+              <TouchableOpacity
+                style={styles.setBudgetHintBtn}
+                onPress={() => setActiveTab('settings')}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="speedometer-outline" size={13} color="#2563EB" style={{ marginRight: 4 }} />
+                <Text style={styles.setBudgetHintText}>
+                  Đặt hạn mức chi tiêu kỳ để theo dõi mức chi an toàn mỗi ngày
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         </View>
       </View>
@@ -280,7 +392,7 @@ export const HomeScreen: React.FC = () => {
       <View style={styles.listSection}>
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Giao dịch trong kỳ</Text>
-          <Text style={styles.transactionCountBadge}>{transactions.length} giao dịch</Text>
+          <Text style={styles.transactionCountBadge}>{displayedTransactions.length} giao dịch</Text>
         </View>
 
         {/* Ô TÌM KIẾM */}
@@ -304,7 +416,10 @@ export const HomeScreen: React.FC = () => {
         <View style={styles.filterRow}>
           <TouchableOpacity
             style={[styles.filterChip, filterType === 'all' && styles.filterChipActive]}
-            onPress={() => setFilterType('all')}
+            onPress={() => {
+              setFilterType('all');
+              setSelectedCategoryId('all');
+            }}
           >
             <Text
               style={[styles.filterChipText, filterType === 'all' && styles.filterChipTextActive]}
@@ -314,7 +429,10 @@ export const HomeScreen: React.FC = () => {
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.filterChip, filterType === 'expense' && styles.filterChipActive]}
-            onPress={() => setFilterType('expense')}
+            onPress={() => {
+              setFilterType('expense');
+              setSelectedCategoryId('all');
+            }}
           >
             <Text
               style={[
@@ -327,7 +445,10 @@ export const HomeScreen: React.FC = () => {
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.filterChip, filterType === 'income' && styles.filterChipActive]}
-            onPress={() => setFilterType('income')}
+            onPress={() => {
+              setFilterType('income');
+              setSelectedCategoryId('all');
+            }}
           >
             <Text
               style={[
@@ -340,8 +461,53 @@ export const HomeScreen: React.FC = () => {
           </TouchableOpacity>
         </View>
 
+        {/* LỌC NHANH THEO DANH MỤC */}
+        {availableCategories.length > 1 && (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.catFilterScroll}
+            contentContainerStyle={styles.catFilterContainer}
+          >
+            <TouchableOpacity
+              style={[
+                styles.catFilterPill,
+                selectedCategoryId === 'all' && styles.catFilterPillActive,
+              ]}
+              onPress={() => setSelectedCategoryId('all')}
+            >
+              <Text
+                style={[
+                  styles.catFilterText,
+                  selectedCategoryId === 'all' && styles.catFilterTextActive,
+                ]}
+              >
+                Mọi danh mục
+              </Text>
+            </TouchableOpacity>
+            {availableCategories.map((cat) => {
+              const isSelected = selectedCategoryId === cat.id;
+              return (
+                <TouchableOpacity
+                  key={cat.id}
+                  style={[
+                    styles.catFilterPill,
+                    isSelected && { backgroundColor: cat.color, borderColor: cat.color },
+                  ]}
+                  onPress={() => setSelectedCategoryId(isSelected ? 'all' : cat.id)}
+                >
+                  <View style={[styles.catDot, { backgroundColor: isSelected ? '#FFFFFF' : cat.color }]} />
+                  <Text style={[styles.catFilterText, isSelected && styles.catFilterTextActive]}>
+                    {cat.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        )}
+
         {/* DANH SÁCH ITEM */}
-        {transactions.length === 0 ? (
+        {displayedTransactions.length === 0 ? (
           <View style={styles.emptyState}>
             <Ionicons name="receipt-outline" size={54} color="#CBD5E1" />
             <Text style={styles.emptyStateTitle}>Chưa có giao dịch nào</Text>
@@ -363,7 +529,7 @@ export const HomeScreen: React.FC = () => {
           </View>
         ) : (
           <View style={styles.transactionList}>
-            {transactions.map((item) => {
+            {displayedTransactions.map((item) => {
               const isIncome = item.type === 'income';
               const iconName = (item.category_icon || 'pricetag') as any;
               const catColor = item.category_color || (isIncome ? '#10B981' : '#EF4444');
@@ -405,16 +571,29 @@ export const HomeScreen: React.FC = () => {
                       {formatCurrency(item.amount)}
                     </Text>
 
-                    <TouchableOpacity
-                      style={styles.txDeleteBtn}
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        handleDelete(item.id, item.note || item.category_name);
-                      }}
-                      hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                    >
-                      <Ionicons name="trash-outline" size={18} color="#94A3B8" />
-                    </TouchableOpacity>
+                    <View style={styles.txActionRow}>
+                      <TouchableOpacity
+                        style={styles.txActionBtn}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          startDuplicateTransaction(item);
+                        }}
+                        hitSlop={{ top: 10, bottom: 10, left: 10, right: 6 }}
+                      >
+                        <Ionicons name="copy-outline" size={17} color="#64748B" />
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        style={styles.txActionBtn}
+                        onPress={(e) => {
+                          e.stopPropagation();
+                          handleDelete(item.id, item.note || item.category_name);
+                        }}
+                        hitSlop={{ top: 10, bottom: 10, left: 6, right: 10 }}
+                      >
+                        <Ionicons name="trash-outline" size={18} color="#94A3B8" />
+                      </TouchableOpacity>
+                    </View>
                   </View>
                 </TouchableOpacity>
               );
@@ -795,5 +974,77 @@ const styles = StyleSheet.create({
   },
   txDeleteBtn: {
     padding: 2,
+  },
+  txActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  txActionBtn: {
+    padding: 2,
+  },
+  budgetInsightBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+  },
+  budgetInsightSafe: {
+    backgroundColor: '#ECFDF5',
+  },
+  budgetInsightOver: {
+    backgroundColor: '#FEF2F2',
+  },
+  budgetInsightText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  setBudgetHintBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  setBudgetHintText: {
+    fontSize: 11,
+    color: '#2563EB',
+    fontWeight: '500',
+  },
+  catFilterScroll: {
+    marginBottom: 12,
+  },
+  catFilterContainer: {
+    gap: 8,
+    paddingRight: 8,
+  },
+  catFilterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 16,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  catFilterPillActive: {
+    backgroundColor: '#1E293B',
+    borderColor: '#1E293B',
+  },
+  catDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    marginRight: 6,
+  },
+  catFilterText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  catFilterTextActive: {
+    color: '#FFFFFF',
   },
 });

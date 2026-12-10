@@ -23,6 +23,8 @@ export const AddScreen: React.FC = () => {
     setActiveTab,
     editingTransaction,
     setEditingTransaction,
+    duplicatingTransaction,
+    setDuplicatingTransaction,
   } = useApp();
 
   const [txType, setTxType] = useState<TransactionType>('expense');
@@ -35,7 +37,7 @@ export const AddScreen: React.FC = () => {
   const [dateOption, setDateOption] = useState<'today' | 'yesterday' | 'custom'>('today');
   const [customDate, setCustomDate] = useState<string>(formatLocalDateOnly(new Date()));
 
-  // Điền thông tin khi đang chỉnh sửa giao dịch
+  // Điền thông tin khi đang chỉnh sửa hoặc nhân bản giao dịch
   useEffect(() => {
     if (editingTransaction) {
       setTxType(editingTransaction.type);
@@ -46,17 +48,25 @@ export const AddScreen: React.FC = () => {
         setCustomDate(formatLocalDateOnly(new Date(editingTransaction.transaction_date)));
         setDateOption('custom');
       }
+    } else if (duplicatingTransaction) {
+      setTxType(duplicatingTransaction.type);
+      setRawAmount(Math.round(duplicatingTransaction.amount).toString());
+      setSelectedCategoryId(duplicatingTransaction.category_id);
+      setNote(duplicatingTransaction.note || '');
+      setDateOption('today');
+      setCustomDate(formatLocalDateOnly(new Date()));
     }
-  }, [editingTransaction]);
+  }, [editingTransaction, duplicatingTransaction]);
 
   // Tải danh mục theo loại
   useEffect(() => {
     try {
       const cats = getCategories(txType);
       setCategories(cats);
-      // Nếu không phải đang sửa hoặc danh mục cũ không còn thuộc loại này
+      const sourceTx = editingTransaction || duplicatingTransaction;
+      // Nếu không phải đang sửa/nhân bản hoặc danh mục cũ không còn thuộc loại này
       if (cats.length > 0) {
-        if (!editingTransaction || editingTransaction.type !== txType) {
+        if (!sourceTx || sourceTx.type !== txType) {
           setSelectedCategoryId(cats[0].id);
         }
       } else {
@@ -109,9 +119,10 @@ export const AddScreen: React.FC = () => {
     return formatLocalISODateTime(resolved);
   }, [dateOption, customDate]);
 
-  // Hủy chỉnh sửa
+  // Hủy chỉnh sửa hoặc nhân bản
   const handleCancelEdit = () => {
     setEditingTransaction(null);
+    setDuplicatingTransaction(null);
     setRawAmount('');
     setNote('');
     setDateOption('today');
@@ -154,6 +165,7 @@ export const AddScreen: React.FC = () => {
       }
 
       // Reset form
+      setDuplicatingTransaction(null);
       setRawAmount('');
       setNote('');
       setDateOption('today');
@@ -177,7 +189,7 @@ export const AddScreen: React.FC = () => {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* BANNER CHẾ ĐỘ CHỈNH SỬA */}
+        {/* BANNER CHẾ ĐỘ CHỈNH SỬA / NHÂN BẢN */}
         {editingTransaction && (
           <View style={styles.editingBanner}>
             <View style={styles.editingBannerLeft}>
@@ -188,6 +200,22 @@ export const AddScreen: React.FC = () => {
             </View>
             <TouchableOpacity onPress={handleCancelEdit} style={styles.cancelEditBtn}>
               <Text style={styles.cancelEditBtnText}>Hủy sửa</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+        {!editingTransaction && duplicatingTransaction && (
+          <View style={[styles.editingBanner, { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' }]}>
+            <View style={styles.editingBannerLeft}>
+              <Ionicons name="copy-outline" size={18} color="#1D4ED8" style={{ marginRight: 6 }} />
+              <Text style={[styles.editingBannerText, { color: '#1D4ED8' }]}>
+                Nhân bản giao dịch cho Hôm nay
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={handleCancelEdit}
+              style={[styles.cancelEditBtn, { backgroundColor: '#DBEAFE' }]}
+            >
+              <Text style={[styles.cancelEditBtnText, { color: '#1D4ED8' }]}>Hủy</Text>
             </TouchableOpacity>
           </View>
         )}
