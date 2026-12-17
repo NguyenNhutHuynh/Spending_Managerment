@@ -9,6 +9,8 @@ import {
   TextInput,
   Alert,
   Platform,
+  Image,
+  Modal,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
@@ -17,9 +19,12 @@ import {
   getOverallBalance,
   getTransactions,
   deleteTransaction,
+  getTotalTransactionCount,
 } from '../database/db';
 import { calculateCycle, formatCurrency, formatDateDisplay } from '../utils/dateCycle';
 import { Transaction, TransactionType } from '../types';
+import { GUEST_MAX_TRANSACTIONS } from '../utils/guestLimits';
+import { CycleCalendarModal } from '../components/CycleCalendarModal';
 
 export const HomeScreen: React.FC = () => {
   const {
@@ -29,7 +34,15 @@ export const HomeScreen: React.FC = () => {
     setActiveTab,
     startEditTransaction,
     startDuplicateTransaction,
+    startAddForDate,
+    authUser,
+    logout,
   } = useApp();
+
+  const totalTxCount = useMemo(() => {
+    if (!authUser?.isGuest) return 0;
+    return getTotalTransactionCount();
+  }, [authUser?.isGuest, dataVersion]);
 
   const [offsetMonths, setOffsetMonths] = useState<number>(0);
   const [filterType, setFilterType] = useState<TransactionType | 'all'>('all');
@@ -37,6 +50,8 @@ export const HomeScreen: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [isBalanceHidden, setIsBalanceHidden] = useState<boolean>(false);
+  const [calendarVisible, setCalendarVisible] = useState<boolean>(false);
+  const [locketPreviewTx, setLocketPreviewTx] = useState<Transaction | null>(null);
 
   // Tính chu kỳ hiện tại đang chọn
   const cycle = useMemo(() => {
@@ -141,6 +156,12 @@ export const HomeScreen: React.FC = () => {
     return transactions.filter((tx) => tx.category_id === selectedCategoryId);
   }, [transactions, selectedCategoryId]);
 
+  // Các giao dịch có ảnh kiểu Locket trong kỳ
+  const locketPhotoTransactions = useMemo(
+    () => displayedTransactions.filter((tx) => !!tx.photo_uri),
+    [displayedTransactions]
+  );
+
   // Tính phần trăm & dự báo hạn mức chi tiêu chu kỳ
   const monthlyBudget = settings.monthly_budget ?? 0;
   const hasBudget = monthlyBudget > 0;
@@ -207,6 +228,25 @@ export const HomeScreen: React.FC = () => {
         ) : undefined
       }
     >
+      {/* BANNER CHẾ ĐỘ KHÁCH */}
+      {authUser?.isGuest && (
+        <View style={styles.guestBanner}>
+          <View style={styles.guestBannerLeft}>
+            <Ionicons name="lock-open-outline" size={17} color="#B45309" style={{ marginRight: 8 }} />
+            <Text style={styles.guestBannerText}>
+              Chế độ khách: <Text style={{ fontWeight: '800' }}>{totalTxCount}/{GUEST_MAX_TRANSACTIONS}</Text> giao dịch thử nghiệm
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={styles.guestUpgradeBtn}
+            onPress={logout}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.guestUpgradeBtnText}>Đăng ký</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {/* HEADER & TỔNG SỐ DƯ */}
       <View style={styles.headerCard}>
         <View style={styles.headerTop}>
@@ -254,10 +294,15 @@ export const HomeScreen: React.FC = () => {
           </TouchableOpacity>
 
           <View style={styles.cycleCenter}>
-            <View style={styles.cycleLabelContainer}>
-              <Ionicons name="calendar-outline" size={16} color="#2563EB" style={{ marginRight: 4 }} />
+            <TouchableOpacity
+              style={styles.cycleLabelBtn}
+              onPress={() => setCalendarVisible(true)}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="calendar" size={15} color="#2563EB" style={{ marginRight: 5 }} />
               <Text style={styles.cycleDateLabel}>{cycle.label}</Text>
-            </View>
+              <Ionicons name="chevron-down" size={14} color="#2563EB" style={{ marginLeft: 4 }} />
+            </TouchableOpacity>
             {cycle.isCurrentCycle ? (
               <View style={styles.activeCycleBadge}>
                 <Text style={styles.activeCycleBadgeText}>Chu kỳ hiện tại</Text>
@@ -506,6 +551,55 @@ export const HomeScreen: React.FC = () => {
           </ScrollView>
         )}
 
+        {/* DẢI ẢNH KHOẢNH KHẮC KIỂU LOCKET */}
+        {locketPhotoTransactions.length > 0 && (
+          <View style={styles.locketStripSection}>
+            <View style={styles.locketStripHeader}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
+                <Ionicons name="camera" size={14} color="#2563EB" style={{ marginRight: 5 }} />
+                <Text style={styles.locketStripTitle}>Khoảnh khắc chi tiêu ({locketPhotoTransactions.length})</Text>
+              </View>
+              <TouchableOpacity onPress={() => setActiveTab('locket')} activeOpacity={0.7}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: '#2563EB' }}>+ Chụp thêm</Text>
+              </TouchableOpacity>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.locketStripScroll}
+            >
+              {locketPhotoTransactions.map((item) => {
+                const isIncome = item.type === 'income';
+                return (
+                  <TouchableOpacity
+                    key={`locket-${item.id}`}
+                    style={styles.locketMiniCard}
+                    onPress={() => setLocketPreviewTx(item)}
+                    activeOpacity={0.85}
+                  >
+                    <Image
+                      source={{ uri: item.photo_uri }}
+                      style={styles.locketMiniImage}
+                      resizeMode="cover"
+                    />
+                    <View style={styles.locketMiniOverlay}>
+                      <Text style={styles.locketMiniAmount} numberOfLines={1}>
+                        {isIncome ? '+' : '-'}
+                        {formatCurrency(item.amount)}
+                      </Text>
+                      {!!item.note && (
+                        <Text style={styles.locketMiniNote} numberOfLines={1}>
+                          {item.note}
+                        </Text>
+                      )}
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+
         {/* DANH SÁCH ITEM */}
         {displayedTransactions.length === 0 ? (
           <View style={styles.emptyState}>
@@ -541,9 +635,26 @@ export const HomeScreen: React.FC = () => {
                   onPress={() => startEditTransaction(item)}
                   activeOpacity={0.7}
                 >
-                  <View style={[styles.categoryIconCircle, { backgroundColor: catColor }]}>
-                    <Ionicons name={iconName} size={20} color="#FFFFFF" />
-                  </View>
+                  {item.photo_uri ? (
+                    <TouchableOpacity
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        setLocketPreviewTx(item);
+                      }}
+                      activeOpacity={0.8}
+                      style={styles.txPhotoThumbWrap}
+                    >
+                      <Image
+                        source={{ uri: item.photo_uri }}
+                        style={styles.txPhotoThumb}
+                        resizeMode="cover"
+                      />
+                    </TouchableOpacity>
+                  ) : (
+                    <View style={[styles.categoryIconCircle, { backgroundColor: catColor }]}>
+                      <Ionicons name={iconName} size={20} color="#FFFFFF" />
+                    </View>
+                  )}
 
                   <View style={styles.txDetails}>
                     <View style={styles.txCategoryTitleRow}>
@@ -601,6 +712,58 @@ export const HomeScreen: React.FC = () => {
           </View>
         )}
       </View>
+
+      {/* MODAL XEM LỊCH ĐẦY ĐỦ */}
+      <CycleCalendarModal
+        visible={calendarVisible}
+        onClose={() => setCalendarVisible(false)}
+        initialDate={cycle.isCurrentCycle ? new Date() : cycle.startDate}
+        dataVersion={dataVersion}
+        onAddForDate={startAddForDate}
+      />
+
+      {/* MODAL XEM ẢNH LOCKET PHÓNG TO */}
+      <Modal
+        visible={!!locketPreviewTx}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setLocketPreviewTx(null)}
+      >
+        <TouchableOpacity
+          style={styles.locketModalBackdrop}
+          activeOpacity={1}
+          onPress={() => setLocketPreviewTx(null)}
+        >
+          {locketPreviewTx && (
+            <View style={styles.locketModalCard}>
+              <Image
+                source={{ uri: locketPreviewTx.photo_uri }}
+                style={styles.locketModalImage}
+                resizeMode="cover"
+              />
+              <TouchableOpacity
+                style={styles.locketModalCloseBtn}
+                onPress={() => setLocketPreviewTx(null)}
+              >
+                <Ionicons name="close" size={20} color="#FFFFFF" />
+              </TouchableOpacity>
+              <View style={styles.locketModalPill}>
+                <Text style={styles.locketModalAmount}>
+                  {locketPreviewTx.type === 'income' ? '+' : '-'}
+                  {formatCurrency(locketPreviewTx.amount)}
+                </Text>
+                <Text style={styles.locketModalMeta}>
+                  {locketPreviewTx.category_name || 'Chi tiêu'}
+                  {locketPreviewTx.note ? ` • ${locketPreviewTx.note}` : ''}
+                </Text>
+                <Text style={styles.locketModalDate}>
+                  {formatDateDisplay(locketPreviewTx.transaction_date)}
+                </Text>
+              </View>
+            </View>
+          )}
+        </TouchableOpacity>
+      </Modal>
     </ScrollView>
   );
 };
@@ -1046,5 +1209,171 @@ const styles = StyleSheet.create({
   },
   catFilterTextActive: {
     color: '#FFFFFF',
+  },
+  guestBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  guestBannerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 8,
+  },
+  guestBannerText: {
+    fontSize: 12,
+    color: '#92400E',
+    fontWeight: '600',
+    flex: 1,
+  },
+  guestUpgradeBtn: {
+    backgroundColor: '#D97706',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  guestUpgradeBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  cycleLabelBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#DBEAFE',
+  },
+  locketStripSection: {
+    marginBottom: 14,
+  },
+  locketStripHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  locketStripTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1E293B',
+  },
+  locketStripScroll: {
+    gap: 10,
+    paddingRight: 8,
+  },
+  locketMiniCard: {
+    width: 112,
+    height: 112,
+    borderRadius: 20,
+    overflow: 'hidden',
+    backgroundColor: '#0F172A',
+    position: 'relative',
+  },
+  locketMiniImage: {
+    width: '100%',
+    height: '100%',
+  },
+  locketMiniOverlay: {
+    position: 'absolute',
+    bottom: 6,
+    left: 6,
+    right: 6,
+    backgroundColor: 'rgba(15, 23, 42, 0.78)',
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    alignItems: 'center',
+  },
+  locketMiniAmount: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  locketMiniNote: {
+    color: '#CBD5E1',
+    fontSize: 9,
+    fontWeight: '500',
+  },
+  txPhotoThumbWrap: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    overflow: 'hidden',
+    marginRight: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  txPhotoThumb: {
+    width: '100%',
+    height: '100%',
+  },
+  locketModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.8)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  locketModalCard: {
+    width: '100%',
+    maxWidth: 340,
+    aspectRatio: 1,
+    borderRadius: 28,
+    overflow: 'hidden',
+    backgroundColor: '#0F172A',
+    position: 'relative',
+  },
+  locketModalImage: {
+    width: '100%',
+    height: '100%',
+  },
+  locketModalCloseBtn: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(15, 23, 42, 0.7)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  locketModalPill: {
+    position: 'absolute',
+    bottom: 14,
+    left: 14,
+    right: 14,
+    backgroundColor: 'rgba(15, 23, 42, 0.82)',
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  locketModalAmount: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  locketModalMeta: {
+    color: '#E2E8F0',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  locketModalDate: {
+    color: '#94A3B8',
+    fontSize: 11,
+    marginTop: 2,
   },
 });

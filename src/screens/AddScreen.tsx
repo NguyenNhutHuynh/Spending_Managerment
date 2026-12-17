@@ -9,12 +9,23 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useApp } from '../context/AppContext';
-import { addTransaction, updateTransaction, getCategories } from '../database/db';
-import { Category, TransactionType } from '../types';
+import {
+  addTransaction,
+  updateTransaction,
+  getCategories,
+  getTotalTransactionCount,
+  getSavedAccounts,
+  addSavedAccount,
+  deleteSavedAccount,
+} from '../database/db';
+import { Category, SavedBankAccount, TransactionType } from '../types';
 import { formatCurrency, formatLocalDateOnly, formatLocalISODateTime } from '../utils/dateCycle';
+import { GUEST_MAX_TRANSACTIONS, promptGuestUpgrade } from '../utils/guestLimits';
+import { parseBankTransferText } from '../utils/bankTransferParser';
 
 export const AddScreen: React.FC = () => {
   const {
@@ -25,6 +36,10 @@ export const AddScreen: React.FC = () => {
     setEditingTransaction,
     duplicatingTransaction,
     setDuplicatingTransaction,
+    prefilledDate,
+    setPrefilledDate,
+    authUser,
+    logout,
   } = useApp();
 
   const [txType, setTxType] = useState<TransactionType>('expense');
@@ -32,6 +47,15 @@ export const AddScreen: React.FC = () => {
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null);
   const [note, setNote] = useState<string>('');
+  const [photoUri, setPhotoUri] = useState<string | null>(null);
+
+  // Tự động nhận diện chuyển khoản / STK ăn uống
+  const [showTransferHelper, setShowTransferHelper] = useState<boolean>(false);
+  const [transferText, setTransferText] = useState<string>('');
+  const [savedAccounts, setSavedAccounts] = useState<SavedBankAccount[]>([]);
+  const [detectedStkToSave, setDetectedStkToSave] = useState<string | null>(null);
+  const [merchantNameInput, setMerchantNameInput] = useState<string>('');
+  const [autoDetectMsg, setAutoDetectMsg] = useState<string>('');
 
   // Ngày giao dịch: 'today' | 'yesterday' | 'custom'
   const [dateOption, setDateOption] = useState<'today' | 'yesterday' | 'custom'>('today');
@@ -44,6 +68,7 @@ export const AddScreen: React.FC = () => {
       setRawAmount(Math.round(editingTransaction.amount).toString());
       setSelectedCategoryId(editingTransaction.category_id);
       setNote(editingTransaction.note || '');
+      setPhotoUri(editingTransaction.photo_uri || null);
       if (editingTransaction.transaction_date) {
         setCustomDate(formatLocalDateOnly(new Date(editingTransaction.transaction_date)));
         setDateOption('custom');
@@ -53,16 +78,21 @@ export const AddScreen: React.FC = () => {
       setRawAmount(Math.round(duplicatingTransaction.amount).toString());
       setSelectedCategoryId(duplicatingTransaction.category_id);
       setNote(duplicatingTransaction.note || '');
+      setPhotoUri(duplicatingTransaction.photo_uri || null);
       setDateOption('today');
       setCustomDate(formatLocalDateOnly(new Date()));
+    } else if (prefilledDate) {
+      setCustomDate(prefilledDate);
+      setDateOption('custom');
     }
-  }, [editingTransaction, duplicatingTransaction]);
+  }, [editingTransaction, duplicatingTransaction, prefilledDate]);
 
   // Tải danh mục theo loại
   useEffect(() => {
     try {
       const cats = getCategories(txType);
       setCategories(cats);
+      setSavedAccounts(getSavedAccounts());
       const sourceTx = editingTransaction || duplicatingTransaction;
       // Nếu không phải đang sửa/nhân bản hoặc danh mục cũ không còn thuộc loại này
       if (cats.length > 0) {
@@ -123,10 +153,78 @@ export const AddScreen: React.FC = () => {
   const handleCancelEdit = () => {
     setEditingTransaction(null);
     setDuplicatingTransaction(null);
+    setPrefilledDate(null);
     setRawAmount('');
     setNote('');
+    setPhotoUri(null);
     setDateOption('today');
     setActiveTab('home');
+  };
+
+  const handleAnalyzeTransfer = (textToAnalyze?: string) => {
+    const input = (textToAnalyze ?? transferText).trim();
+    if (!input) {
+      setAutoDetectMsg('');
+      setDetectedStkToSave(null);
+      return;
+    }
+
+    const expenseCats = getCategories('expense');
+    const result = parseBankTransferText(input, savedAccounts, expenseCats);
+
+    if (result.amount && result.amount > 0) {
+      setRawAmount(result.amount.toString());
+    }
+    if (result.isFoodRelated) {
+      setTxType('expense');
+      if (result.suggestedCategoryId) {
+        setSelectedCategoryId(result.suggestedCategoryId);
+      }
+    }
+    if (result.suggestedNote) {
+      setNote(result.suggestedNote);
+    }
+
+    if (result.matchedSavedAccount) {
+      setAutoDetectMsg(
+        `Đã nhận diện STK quen: ${result.matchedSavedAccount.merchant_name} -> Tự động ghi chú & chọn danh mục!`
+      );
+      setDetectedStkToSave(null);
+    } else if (result.isFoodRelated) {
+      setAutoDetectMsg('Đã nhận diện giao dịch Ăn uống -> Tự động chọn danh mục & điền ghi chú!');
+      setDetectedStkToSave(result.accountNumber);
+    } else if (result.amount || result.accountNumber) {
+      setAutoDetectMsg('Đã trích xuất thông tin chuyển khoản vào biểu mẫu bên dưới.');
+      setDetectedStkToSave(result.accountNumber);
+    } else {
+      setAutoDetectMsg('Không tìm thấy số tiền hoặc STK trong nội dung vừa dán.');
+      setDetectedStkToSave(null);
+    }
+  };
+
+  const handleSaveStkAccount = () => {
+    if (!detectedStkToSave) return;
+    const expenseCats = getCategories('expense');
+    const foodCat =
+      expenseCats.find((c) => c.name.toLowerCase().includes('ăn')) || expenseCats[0];
+    if (!foodCat) return;
+
+    const name = merchantNameInput.trim() || `Quán ăn (${detectedStkToSave.slice(-4)})`;
+    addSavedAccount(detectedStkToSave, name, foodCat.id);
+    setSavedAccounts(getSavedAccounts());
+    setNote(`CK ${name} (STK ${detectedStkToSave})`);
+    setTxType('expense');
+    setSelectedCategoryId(foodCat.id);
+    setDetectedStkToSave(null);
+    setMerchantNameInput('');
+    setAutoDetectMsg(`Đã lưu STK ${detectedStkToSave} (${name}) vào danh bạ Ăn uống!`);
+  };
+
+  const handleSelectSavedAccount = (acc: SavedBankAccount) => {
+    setTxType('expense');
+    setSelectedCategoryId(acc.category_id);
+    setNote(`CK ${acc.merchant_name} (STK ${acc.account_number})`);
+    setAutoDetectMsg(`Đã chọn quán quen: ${acc.merchant_name}`);
   };
 
   // Lưu hoặc Cập nhật giao dịch
@@ -150,24 +248,34 @@ export const AddScreen: React.FC = () => {
           numericAmount,
           txType,
           note,
-          resolvedTransactionDate
+          resolvedTransactionDate,
+          photoUri || ''
         );
         setEditingTransaction(null);
       } else {
+        // Kiểm tra giới hạn chế độ khách trước khi thêm giao dịch mới
+        if (authUser?.isGuest && getTotalTransactionCount() >= GUEST_MAX_TRANSACTIONS) {
+          promptGuestUpgrade(`Tạo hơn ${GUEST_MAX_TRANSACTIONS} giao dịch`, logout);
+          return;
+        }
+
         // Thêm mới giao dịch
         addTransaction(
           selectedCategoryId,
           numericAmount,
           txType,
           note,
-          resolvedTransactionDate
+          resolvedTransactionDate,
+          photoUri || undefined
         );
       }
 
       // Reset form
       setDuplicatingTransaction(null);
+      setPrefilledDate(null);
       setRawAmount('');
       setNote('');
+      setPhotoUri(null);
       setDateOption('today');
 
       // Thông báo cập nhật và chuyển về Trang chủ
@@ -269,6 +377,110 @@ export const AddScreen: React.FC = () => {
               Khoản Thu
             </Text>
           </TouchableOpacity>
+        </View>
+
+        {/* TỰ ĐỘNG GHI CHÉP TỪ CHUYỂN KHOẢN / STK ĂN UỐNG */}
+        <View style={styles.transferHelperWrap}>
+          <TouchableOpacity
+            style={styles.transferToggleBtn}
+            onPress={() => setShowTransferHelper((v) => !v)}
+            activeOpacity={0.75}
+          >
+            <View style={styles.transferToggleLeft}>
+              <Ionicons name="card-outline" size={17} color="#2563EB" style={{ marginRight: 7 }} />
+              <Text style={styles.transferToggleText}>
+                Nhận diện chuyển khoản / STK ăn uống
+              </Text>
+            </View>
+            <Ionicons
+              name={showTransferHelper ? 'chevron-up' : 'chevron-down'}
+              size={17}
+              color="#64748B"
+            />
+          </TouchableOpacity>
+
+          {showTransferHelper && (
+            <View style={styles.transferBody}>
+              <Text style={styles.transferHint}>
+                Dán tin nhắn biến động số dư hoặc nhập STK người nhận. Nếu là STK ăn uống đã lưu hoặc có từ khóa quán ăn, app tự điền số tiền, danh mục Ăn uống và ghi chú!
+              </Text>
+
+              <TextInput
+                style={styles.transferInput}
+                value={transferText}
+                onChangeText={setTransferText}
+                placeholder="VD: -65,000 VND chuyển đến STK 19036888999 QUAN COM TAM..."
+                placeholderTextColor="#94A3B8"
+                multiline
+              />
+
+              <TouchableOpacity
+                style={styles.parseBtn}
+                onPress={() => handleAnalyzeTransfer()}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="flash" size={15} color="#FFFFFF" style={{ marginRight: 6 }} />
+                <Text style={styles.parseBtnText}>Tự động phân tích & điền</Text>
+              </TouchableOpacity>
+
+              {!!autoDetectMsg && (
+                <View style={styles.detectBanner}>
+                  <Ionicons name="checkmark-circle" size={16} color="#059669" style={{ marginRight: 6 }} />
+                  <Text style={styles.detectBannerText}>{autoDetectMsg}</Text>
+                </View>
+              )}
+
+              {detectedStkToSave && (
+                <View style={styles.saveStkBox}>
+                  <Text style={styles.saveStkTitle}>
+                    Lưu STK {detectedStkToSave} vào danh bạ Ăn uống cho lần sau:
+                  </Text>
+                  <View style={styles.saveStkRow}>
+                    <TextInput
+                      style={styles.saveStkInput}
+                      value={merchantNameInput}
+                      onChangeText={setMerchantNameInput}
+                      placeholder="Tên quán (VD: Bún bò Huế)"
+                      placeholderTextColor="#94A3B8"
+                    />
+                    <TouchableOpacity style={styles.saveStkBtn} onPress={handleSaveStkAccount}>
+                      <Text style={styles.saveStkBtnText}>Lưu STK</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              )}
+
+              {savedAccounts.length > 0 && (
+                <View style={styles.savedAccountsSection}>
+                  <Text style={styles.savedAccountsLabel}>STK quán ăn đã lưu (chạm để chọn):</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 8 }}
+                  >
+                    {savedAccounts.map((acc) => (
+                      <View key={acc.id} style={styles.savedAccChip}>
+                        <TouchableOpacity onPress={() => handleSelectSavedAccount(acc)}>
+                          <Text style={styles.savedAccChipText}>
+                            {acc.merchant_name} • {acc.account_number.slice(-4)}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => {
+                            deleteSavedAccount(acc.id);
+                            setSavedAccounts(getSavedAccounts());
+                          }}
+                          style={{ marginLeft: 6 }}
+                        >
+                          <Ionicons name="close-circle" size={15} color="#94A3B8" />
+                        </TouchableOpacity>
+                      </View>
+                    ))}
+                  </ScrollView>
+                </View>
+              )}
+            </View>
+          )}
         </View>
 
         {/* Ô NHẬP TIỀN LỚN & RÕ RÀNG */}
@@ -842,5 +1054,259 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '700',
+  },
+  locketCard: {
+    marginBottom: 14,
+    borderRadius: 24,
+    overflow: 'hidden',
+    backgroundColor: '#0F172A',
+    borderWidth: 1,
+    borderColor: '#1E293B',
+  },
+  locketEmptyBox: {
+    paddingVertical: 20,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  locketHeaderBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    marginBottom: 14,
+  },
+  locketHeaderBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#F8FAFC',
+  },
+  shutterBtn: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    borderWidth: 3,
+    borderColor: '#FBBF24',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 10,
+  },
+  shutterInner: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  locketPromptText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#E2E8F0',
+    marginBottom: 10,
+    textAlign: 'center',
+  },
+  galleryPickBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  galleryPickText: {
+    fontSize: 12,
+    color: '#CBD5E1',
+    fontWeight: '500',
+  },
+  locketPreviewWrap: {
+    width: '100%',
+    height: 240,
+    position: 'relative',
+  },
+  locketPreviewImage: {
+    width: '100%',
+    height: '100%',
+  },
+  locketTopActions: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  locketMiniBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 14,
+  },
+  locketMiniBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  locketOverlayPill: {
+    position: 'absolute',
+    bottom: 12,
+    left: 14,
+    right: 14,
+    backgroundColor: 'rgba(15, 23, 42, 0.76)',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  locketOverlayAmount: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  locketOverlayCaption: {
+    color: '#E2E8F0',
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  transferHelperWrap: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 14,
+    overflow: 'hidden',
+  },
+  transferToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  transferToggleLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  transferToggleText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1E293B',
+  },
+  transferBody: {
+    paddingHorizontal: 14,
+    paddingBottom: 14,
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    paddingTop: 10,
+    gap: 10,
+  },
+  transferHint: {
+    fontSize: 11,
+    color: '#64748B',
+    lineHeight: 16,
+  },
+  transferInput: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 13,
+    color: '#0F172A',
+    minHeight: 54,
+    textAlignVertical: 'top',
+  },
+  parseBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#2563EB',
+    borderRadius: 10,
+    paddingVertical: 9,
+  },
+  parseBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  detectBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ECFDF5',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  detectBannerText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#065F46',
+    fontWeight: '600',
+  },
+  saveStkBox: {
+    backgroundColor: '#EFF6FF',
+    borderRadius: 10,
+    padding: 10,
+    gap: 8,
+  },
+  saveStkTitle: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#1E40AF',
+  },
+  saveStkRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  saveStkInput: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    fontSize: 12,
+    color: '#0F172A',
+  },
+  saveStkBtn: {
+    backgroundColor: '#2563EB',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    justifyContent: 'center',
+  },
+  saveStkBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  savedAccountsSection: {
+    gap: 6,
+  },
+  savedAccountsLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  savedAccChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  savedAccChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#334155',
   },
 });

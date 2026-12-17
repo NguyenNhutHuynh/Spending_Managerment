@@ -21,11 +21,12 @@ import {
 import { calculateCycle, formatCurrency } from '../utils/dateCycle';
 import { exportTransactionsToCSV } from '../utils/csvExporter';
 import { CategoryBreakdown, CycleTrendItem, TransactionType } from '../types';
+import { promptGuestUpgrade } from '../utils/guestLimits';
 
 const screenWidth = Dimensions.get('window').width;
 
 export const StatsScreen: React.FC = () => {
-  const { dataVersion, settings } = useApp();
+  const { dataVersion, settings, authUser, logout } = useApp();
 
   const [offsetMonths, setOffsetMonths] = useState<number>(0);
   const [viewType, setViewType] = useState<TransactionType>('expense');
@@ -112,6 +113,10 @@ export const StatsScreen: React.FC = () => {
 
   // Xử lý xuất báo cáo CSV (Tương thích Web & Native)
   const handleExportCSV = async () => {
+    if (authUser?.isGuest) {
+      promptGuestUpgrade('Xuất báo cáo CSV', logout);
+      return;
+    }
     if (isExporting) return;
     setIsExporting(true);
     try {
@@ -221,14 +226,28 @@ export const StatsScreen: React.FC = () => {
 
         {/* NÚT XUẤT CSV Ở ĐẦU TRANG */}
         <TouchableOpacity
-          style={styles.exportTopButton}
+          style={[styles.exportTopButton, authUser?.isGuest && { backgroundColor: '#F8FAFC', borderColor: '#CBD5E1' }]}
           onPress={handleExportCSV}
           disabled={isExporting}
           activeOpacity={0.8}
         >
-          <Ionicons name="document-text-outline" size={17} color="#2563EB" style={{ marginRight: 6 }} />
-          <Text style={styles.exportTopButtonText}>
-            {isExporting ? 'Đang tạo báo cáo...' : 'Xuất báo cáo chu kỳ này (.CSV)'}
+          <Ionicons
+            name={authUser?.isGuest ? 'lock-closed-outline' : 'document-text-outline'}
+            size={17}
+            color={authUser?.isGuest ? '#64748B' : '#2563EB'}
+            style={{ marginRight: 6 }}
+          />
+          <Text
+            style={[
+              styles.exportTopButtonText,
+              authUser?.isGuest && { color: '#64748B' },
+            ]}
+          >
+            {authUser?.isGuest
+              ? 'Xuất báo cáo (.CSV) • Cần đăng nhập'
+              : isExporting
+              ? 'Đang tạo báo cáo...'
+              : 'Xuất báo cáo chu kỳ này (.CSV)'}
           </Text>
         </TouchableOpacity>
       </View>

@@ -1,9 +1,12 @@
 import { Platform } from 'react-native';
 import type * as SQLite from 'expo-sqlite';
 import {
+  AuthUser,
   Category,
   CategoryBreakdown,
   CycleTrendItem,
+  SavedBankAccount,
+  SavingsGoal,
   Setting,
   Transaction,
   TransactionType,
@@ -64,6 +67,39 @@ export function initDatabase(): void {
       type TEXT NOT NULL CHECK (type IN ('income', 'expense')),
       note TEXT,
       transaction_date TEXT NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      photo_uri TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS users (
+      phone TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS auth_session (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      phone TEXT,
+      name TEXT NOT NULL,
+      logged_in_at TEXT NOT NULL,
+      is_guest INTEGER DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS savings_goals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      target_amount REAL NOT NULL,
+      current_amount REAL DEFAULT 0,
+      icon TEXT NOT NULL,
+      color TEXT NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS saved_accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_number TEXT NOT NULL UNIQUE,
+      merchant_name TEXT NOT NULL,
+      category_id INTEGER NOT NULL,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
   `);
@@ -78,6 +114,13 @@ export function initDatabase(): void {
   // Migration an toàn cho cột monthly_budget nếu database cũ chưa có
   try {
     db.execSync('ALTER TABLE settings ADD COLUMN monthly_budget REAL DEFAULT 0;');
+  } catch {
+    // Cột đã tồn tại, bỏ qua
+  }
+
+  // Migration an toàn cho cột photo_uri nếu database cũ chưa có
+  try {
+    db.execSync('ALTER TABLE transactions ADD COLUMN photo_uri TEXT;');
   } catch {
     // Cột đã tồn tại, bỏ qua
   }
@@ -279,6 +322,7 @@ export function getTransactions(options: GetTransactionsOptions = {}): Transacti
       t.note,
       t.transaction_date,
       t.created_at,
+      t.photo_uri,
       c.name as category_name,
       c.icon as category_icon,
       c.color as category_color
@@ -320,6 +364,7 @@ export function getTransactionById(id: number): Transaction | null {
       t.note,
       t.transaction_date,
       t.created_at,
+      t.photo_uri,
       c.name as category_name,
       c.icon as category_icon,
       c.color as category_color
@@ -335,16 +380,17 @@ export function addTransaction(
   amount: number,
   type: TransactionType,
   note: string,
-  transactionDate: string
+  transactionDate: string,
+  photoUri?: string
 ): number {
   if (Platform.OS === 'web') {
-    return storageAdapter.addWebTransaction(categoryId, amount, type, note, transactionDate);
+    return storageAdapter.addWebTransaction(categoryId, amount, type, note, transactionDate, photoUri);
   }
   const db = getDb();
   const result = db.runSync(
-    `INSERT INTO transactions (category_id, amount, type, note, transaction_date)
-     VALUES (?, ?, ?, ?, ?);`,
-    [categoryId, amount, type, note.trim(), transactionDate]
+    `INSERT INTO transactions (category_id, amount, type, note, transaction_date, photo_uri)
+     VALUES (?, ?, ?, ?, ?, ?);`,
+    [categoryId, amount, type, note.trim(), transactionDate, photoUri || null]
   );
   return Number(result.lastInsertRowId);
 }
@@ -355,18 +401,19 @@ export function updateTransaction(
   amount: number,
   type: TransactionType,
   note: string,
-  transactionDate: string
+  transactionDate: string,
+  photoUri?: string
 ): void {
   if (Platform.OS === 'web') {
-    storageAdapter.updateWebTransaction(id, categoryId, amount, type, note, transactionDate);
+    storageAdapter.updateWebTransaction(id, categoryId, amount, type, note, transactionDate, photoUri);
     return;
   }
   const db = getDb();
   db.runSync(
     `UPDATE transactions 
-     SET category_id = ?, amount = ?, type = ?, note = ?, transaction_date = ?
+     SET category_id = ?, amount = ?, type = ?, note = ?, transaction_date = ?, photo_uri = ?
      WHERE id = ?;`,
-    [categoryId, amount, type, note.trim(), transactionDate, id]
+    [categoryId, amount, type, note.trim(), transactionDate, photoUri || null, id]
   );
 }
 
@@ -545,7 +592,7 @@ export function exportAllDataToJSON(): string {
   const settings = getSettings();
   const categories = db.getAllSync<Category>('SELECT * FROM categories ORDER BY id ASC;');
   const transactions = db.getAllSync<Transaction>(
-    'SELECT id, category_id, amount, type, note, transaction_date, created_at FROM transactions ORDER BY id ASC;'
+    'SELECT id, category_id, amount, type, note, transaction_date, created_at, photo_uri FROM transactions ORDER BY id ASC;'
   );
 
   const payload: storageAdapter.BackupPayload = {
@@ -605,7 +652,7 @@ export function importDataFromJSON(jsonString: string): {
 
     for (const tx of validData.transactions) {
       db.runSync(
-        `INSERT INTO transactions (id, category_id, amount, type, note, transaction_date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?);`,
+        `INSERT INTO transactions (id, category_id, amount, type, note, transaction_date, created_at, photo_uri) VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           tx.id,
           tx.category_id,
@@ -614,6 +661,7 @@ export function importDataFromJSON(jsonString: string): {
           tx.note || '',
           tx.transaction_date,
           tx.created_at || new Date().toISOString(),
+          tx.photo_uri || null,
         ]
       );
     }
@@ -623,4 +671,221 @@ export function importDataFromJSON(jsonString: string): {
     categoriesCount: validData.categories.length,
     transactionsCount: validData.transactions.length,
   };
+}
+
+// ==================== AUTH (PHONE + OTP) ====================
+
+export function getAuthSession(): AuthUser | null {
+  if (Platform.OS === 'web') {
+    return storageAdapter.getWebAuthSession();
+  }
+  const db = getDb();
+  const row = db.getFirstSync<{
+    phone: string | null;
+    name: string;
+    logged_in_at: string;
+    is_guest: number;
+  }>('SELECT phone, name, logged_in_at, is_guest FROM auth_session WHERE id = 1;');
+
+  if (!row) return null;
+  return {
+    phone: row.phone || '',
+    name: row.name,
+    loggedInAt: row.logged_in_at,
+    isGuest: Boolean(row.is_guest),
+  };
+}
+
+export function findUserByPhone(phone: string): { phone: string; name: string } | null {
+  if (Platform.OS === 'web') {
+    return storageAdapter.findWebUserByPhone(phone);
+  }
+  const db = getDb();
+  const row = db.getFirstSync<{ phone: string; name: string }>(
+    'SELECT phone, name FROM users WHERE phone = ?;',
+    [phone]
+  );
+  return row || null;
+}
+
+export function registerWithPhone(phone: string, name: string): AuthUser {
+  if (Platform.OS === 'web') {
+    return storageAdapter.registerWebWithPhone(phone, name);
+  }
+  const db = getDb();
+  const cleanName = name.trim() || 'Người dùng';
+  const now = new Date().toISOString();
+
+  db.withTransactionSync(() => {
+    db.runSync(
+      `INSERT INTO users (phone, name) VALUES (?, ?)
+       ON CONFLICT(phone) DO UPDATE SET name = excluded.name;`,
+      [phone, cleanName]
+    );
+    db.runSync(
+      `INSERT OR REPLACE INTO auth_session (id, phone, name, logged_in_at, is_guest)
+       VALUES (1, ?, ?, ?, 0);`,
+      [phone, cleanName, now]
+    );
+  });
+
+  return {
+    phone,
+    name: cleanName,
+    loggedInAt: now,
+    isGuest: false,
+  };
+}
+
+export function loginWithPhone(phone: string): AuthUser {
+  if (Platform.OS === 'web') {
+    return storageAdapter.loginWebWithPhone(phone);
+  }
+  const db = getDb();
+  const existing = findUserByPhone(phone);
+  const name = existing?.name || 'Người dùng';
+  const now = new Date().toISOString();
+
+  db.withTransactionSync(() => {
+    if (!existing) {
+      db.runSync(`INSERT INTO users (phone, name) VALUES (?, ?);`, [phone, name]);
+    }
+    db.runSync(
+      `INSERT OR REPLACE INTO auth_session (id, phone, name, logged_in_at, is_guest)
+       VALUES (1, ?, ?, ?, 0);`,
+      [phone, name, now]
+    );
+  });
+
+  return {
+    phone,
+    name,
+    loggedInAt: now,
+    isGuest: false,
+  };
+}
+
+export function loginAsGuest(): AuthUser {
+  if (Platform.OS === 'web') {
+    return storageAdapter.loginWebAsGuest();
+  }
+  const db = getDb();
+  const now = new Date().toISOString();
+  db.runSync(
+    `INSERT OR REPLACE INTO auth_session (id, phone, name, logged_in_at, is_guest)
+     VALUES (1, '', 'Khách dùng thử', ?, 1);`,
+    [now]
+  );
+  return {
+    phone: '',
+    name: 'Khách dùng thử',
+    loggedInAt: now,
+    isGuest: true,
+  };
+}
+
+export function logoutAuth(): void {
+  if (Platform.OS === 'web') {
+    storageAdapter.logoutWebAuth();
+    return;
+  }
+  const db = getDb();
+  db.runSync('DELETE FROM auth_session WHERE id = 1;');
+}
+
+export function getTotalTransactionCount(): number {
+  if (Platform.OS === 'web') {
+    return storageAdapter.getWebTotalTransactionCount();
+  }
+  const db = getDb();
+  const row = db.getFirstSync<{ count: number }>('SELECT COUNT(*) as count FROM transactions;');
+  return row?.count || 0;
+}
+
+// ==================== SAVINGS GOALS ====================
+
+export function getSavingsGoals(): SavingsGoal[] {
+  if (Platform.OS === 'web') {
+    return storageAdapter.getWebSavingsGoals();
+  }
+  const db = getDb();
+  return db.getAllSync<SavingsGoal>('SELECT * FROM savings_goals ORDER BY id DESC;');
+}
+
+export function addSavingsGoal(
+  name: string,
+  targetAmount: number,
+  icon: string,
+  color: string
+): number {
+  if (Platform.OS === 'web') {
+    return storageAdapter.addWebSavingsGoal(name, targetAmount, icon, color);
+  }
+  const db = getDb();
+  const res = db.runSync(
+    `INSERT INTO savings_goals (name, target_amount, current_amount, icon, color) VALUES (?, ?, 0, ?, ?);`,
+    [name.trim(), Math.max(0, targetAmount), icon, color]
+  );
+  return Number(res.lastInsertRowId);
+}
+
+export function updateSavingsGoalAmount(id: number, newAmount: number): void {
+  if (Platform.OS === 'web') {
+    storageAdapter.updateWebSavingsGoalAmount(id, newAmount);
+    return;
+  }
+  const db = getDb();
+  db.runSync(`UPDATE savings_goals SET current_amount = ? WHERE id = ?;`, [
+    Math.max(0, newAmount),
+    id,
+  ]);
+}
+
+export function deleteSavingsGoal(id: number): void {
+  if (Platform.OS === 'web') {
+    storageAdapter.deleteWebSavingsGoal(id);
+    return;
+  }
+  const db = getDb();
+  db.runSync(`DELETE FROM savings_goals WHERE id = ?;`, [id]);
+}
+
+// ==================== SAVED BANK ACCOUNTS ====================
+
+export function getSavedAccounts(): SavedBankAccount[] {
+  if (Platform.OS === 'web') {
+    return storageAdapter.getWebSavedAccounts();
+  }
+  const db = getDb();
+  return db.getAllSync<SavedBankAccount>('SELECT * FROM saved_accounts ORDER BY id DESC;');
+}
+
+export function addSavedAccount(
+  accountNumber: string,
+  merchantName: string,
+  categoryId: number
+): number {
+  if (Platform.OS === 'web') {
+    return storageAdapter.addWebSavedAccount(accountNumber, merchantName, categoryId);
+  }
+  const db = getDb();
+  const cleanAcc = accountNumber.replace(/\s+/g, '');
+  const res = db.runSync(
+    `INSERT INTO saved_accounts (account_number, merchant_name, category_id)
+     VALUES (?, ?, ?)
+     ON CONFLICT(account_number) DO UPDATE SET
+       merchant_name = excluded.merchant_name,
+       category_id = excluded.category_id;`,
+    [cleanAcc, merchantName.trim(), categoryId]
+  );
+  return Number(res.lastInsertRowId);
+}
+
+export function deleteSavedAccount(id: number): void {
+  if (Platform.OS === 'web') {
+    storageAdapter.deleteWebSavedAccount(id);
+    return;
+  }
+  const db = getDb();
+  db.runSync(`DELETE FROM saved_accounts WHERE id = ?;`, [id]);
 }

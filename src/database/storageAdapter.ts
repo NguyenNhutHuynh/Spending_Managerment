@@ -1,7 +1,10 @@
 import {
+  AuthUser,
   Category,
   CategoryBreakdown,
   CycleTrendItem,
+  SavedBankAccount,
+  SavingsGoal,
   Setting,
   Transaction,
   TransactionType,
@@ -12,6 +15,10 @@ import { GetTransactionsOptions } from './db';
 const SETTINGS_KEY = 'spending_management_settings';
 const CATEGORIES_KEY = 'spending_management_categories';
 const TRANSACTIONS_KEY = 'spending_management_transactions';
+const USERS_KEY = 'spending_management_users';
+const AUTH_SESSION_KEY = 'spending_management_auth_session';
+const GOALS_KEY = 'spending_management_goals';
+const SAVED_ACCOUNTS_KEY = 'spending_management_saved_accounts';
 
 // In-memory fallback nếu localStorage không khả dụng (ví dụ Safari Private Browsing hoặc SSR)
 const memoryStorage: Record<string, string> = {};
@@ -247,7 +254,8 @@ export function addWebTransaction(
   amount: number,
   type: TransactionType,
   note: string,
-  transactionDate: string
+  transactionDate: string,
+  photoUri?: string
 ): number {
   const data = getStorageItem(TRANSACTIONS_KEY);
   let list: Transaction[] = [];
@@ -269,6 +277,7 @@ export function addWebTransaction(
     note: note.trim(),
     transaction_date: transactionDate,
     created_at: new Date().toISOString(),
+    photo_uri: photoUri || undefined,
   };
 
   list.push(newTx);
@@ -282,7 +291,8 @@ export function updateWebTransaction(
   amount: number,
   type: TransactionType,
   note: string,
-  transactionDate: string
+  transactionDate: string,
+  photoUri?: string
 ): void {
   const data = getStorageItem(TRANSACTIONS_KEY);
   let list: Transaction[] = [];
@@ -303,6 +313,7 @@ export function updateWebTransaction(
       type,
       note: note.trim(),
       transaction_date: transactionDate,
+      photo_uri: photoUri !== undefined ? photoUri || undefined : list[index].photo_uri,
     };
     setStorageItem(TRANSACTIONS_KEY, JSON.stringify(list));
   }
@@ -546,6 +557,7 @@ export function validateBackupPayload(raw: unknown): BackupPayload {
       note: typeof t.note === 'string' ? t.note : '',
       transaction_date: t.transaction_date,
       created_at: typeof t.created_at === 'string' ? t.created_at : new Date().toISOString(),
+      photo_uri: typeof t.photo_uri === 'string' ? t.photo_uri : undefined,
     };
   });
 
@@ -603,4 +615,211 @@ export function importWebDataFromJSON(jsonString: string): {
     categoriesCount: validData.categories.length,
     transactionsCount: validData.transactions.length,
   };
+}
+
+// ==================== AUTH (PHONE + OTP) ====================
+
+interface StoredUser {
+  phone: string;
+  name: string;
+  createdAt: string;
+}
+
+function getWebUsers(): StoredUser[] {
+  const raw = getStorageItem(USERS_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function getWebAuthSession(): AuthUser | null {
+  const raw = getStorageItem(AUTH_SESSION_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as AuthUser;
+    if (!parsed || typeof parsed.name !== 'string') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function findWebUserByPhone(phone: string): { phone: string; name: string } | null {
+  const users = getWebUsers();
+  const found = users.find((u) => u.phone === phone);
+  return found ? { phone: found.phone, name: found.name } : null;
+}
+
+export function registerWebWithPhone(phone: string, name: string): AuthUser {
+  const users = getWebUsers();
+  const cleanName = name.trim() || 'Người dùng';
+  const existingIdx = users.findIndex((u) => u.phone === phone);
+  if (existingIdx >= 0) {
+    users[existingIdx].name = cleanName;
+  } else {
+    users.push({ phone, name: cleanName, createdAt: new Date().toISOString() });
+  }
+  setStorageItem(USERS_KEY, JSON.stringify(users));
+
+  const session: AuthUser = {
+    phone,
+    name: cleanName,
+    loggedInAt: new Date().toISOString(),
+    isGuest: false,
+  };
+  setStorageItem(AUTH_SESSION_KEY, JSON.stringify(session));
+  return session;
+}
+
+export function loginWebWithPhone(phone: string): AuthUser {
+  const existing = findWebUserByPhone(phone);
+  const name = existing?.name || 'Người dùng';
+  if (!existing) {
+    const users = getWebUsers();
+    users.push({ phone, name, createdAt: new Date().toISOString() });
+    setStorageItem(USERS_KEY, JSON.stringify(users));
+  }
+  const session: AuthUser = {
+    phone,
+    name,
+    loggedInAt: new Date().toISOString(),
+    isGuest: false,
+  };
+  setStorageItem(AUTH_SESSION_KEY, JSON.stringify(session));
+  return session;
+}
+
+export function loginWebAsGuest(): AuthUser {
+  const session: AuthUser = {
+    phone: '',
+    name: 'Khách dùng thử',
+    loggedInAt: new Date().toISOString(),
+    isGuest: true,
+  };
+  setStorageItem(AUTH_SESSION_KEY, JSON.stringify(session));
+  return session;
+}
+
+export function logoutWebAuth(): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(AUTH_SESSION_KEY);
+    }
+  } catch {
+    // ignore
+  }
+  delete memoryStorage[AUTH_SESSION_KEY];
+}
+
+export function getWebTotalTransactionCount(): number {
+  const data = getStorageItem(TRANSACTIONS_KEY);
+  if (!data) return 0;
+  try {
+    const list = JSON.parse(data);
+    return Array.isArray(list) ? list.length : 0;
+  } catch {
+    return 0;
+  }
+}
+
+// ==================== SAVINGS GOALS ====================
+
+export function getWebSavingsGoals(): SavingsGoal[] {
+  const raw = getStorageItem(GOALS_KEY);
+  if (!raw) return [];
+  try {
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addWebSavingsGoal(
+  name: string,
+  targetAmount: number,
+  icon: string,
+  color: string
+): number {
+  const goals = getWebSavingsGoals();
+  const maxId = goals.reduce((max, g) => (g.id > max ? g.id : max), 0);
+  const newId = maxId + 1;
+  const newGoal: SavingsGoal = {
+    id: newId,
+    name: name.trim(),
+    target_amount: Math.max(0, targetAmount),
+    current_amount: 0,
+    icon,
+    color,
+    created_at: new Date().toISOString(),
+  };
+  goals.unshift(newGoal);
+  setStorageItem(GOALS_KEY, JSON.stringify(goals));
+  return newId;
+}
+
+export function updateWebSavingsGoalAmount(id: number, newAmount: number): void {
+  const goals = getWebSavingsGoals();
+  const updated = goals.map((g) =>
+    g.id === id ? { ...g, current_amount: Math.max(0, newAmount) } : g
+  );
+  setStorageItem(GOALS_KEY, JSON.stringify(updated));
+}
+
+export function deleteWebSavingsGoal(id: number): void {
+  const goals = getWebSavingsGoals();
+  setStorageItem(GOALS_KEY, JSON.stringify(goals.filter((g) => g.id !== id)));
+}
+
+// ==================== SAVED BANK ACCOUNTS ====================
+
+export function getWebSavedAccounts(): SavedBankAccount[] {
+  const raw = getStorageItem(SAVED_ACCOUNTS_KEY);
+  if (!raw) return [];
+  try {
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addWebSavedAccount(
+  accountNumber: string,
+  merchantName: string,
+  categoryId: number
+): number {
+  const accounts = getWebSavedAccounts();
+  const cleanAcc = accountNumber.replace(/\s+/g, '');
+  const existingIdx = accounts.findIndex((a) => a.account_number === cleanAcc);
+  if (existingIdx >= 0) {
+    accounts[existingIdx] = {
+      ...accounts[existingIdx],
+      merchant_name: merchantName.trim(),
+      category_id: categoryId,
+    };
+    setStorageItem(SAVED_ACCOUNTS_KEY, JSON.stringify(accounts));
+    return accounts[existingIdx].id;
+  }
+
+  const maxId = accounts.reduce((max, a) => (a.id > max ? a.id : max), 0);
+  const newId = maxId + 1;
+  accounts.unshift({
+    id: newId,
+    account_number: cleanAcc,
+    merchant_name: merchantName.trim(),
+    category_id: categoryId,
+    created_at: new Date().toISOString(),
+  });
+  setStorageItem(SAVED_ACCOUNTS_KEY, JSON.stringify(accounts));
+  return newId;
+}
+
+export function deleteWebSavedAccount(id: number): void {
+  const accounts = getWebSavedAccounts();
+  setStorageItem(SAVED_ACCOUNTS_KEY, JSON.stringify(accounts.filter((a) => a.id !== id)));
 }
