@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Platform,
+  Image,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -16,10 +17,17 @@ import { AppProvider, useApp } from './src/context/AppContext';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { AddScreen } from './src/screens/AddScreen';
 import { StatsScreen } from './src/screens/StatsScreen';
+import { GoalsScreen } from './src/screens/GoalsScreen';
+import { LocketScreen } from './src/screens/LocketScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
+import { AuthScreen } from './src/screens/AuthScreen';
 
 function MainApp() {
-  const { activeTab, setActiveTab, editingTransaction } = useApp();
+  const { activeTab, setActiveTab, editingTransaction, authUser } = useApp();
+
+  if (!authUser) {
+    return <AuthScreen />;
+  }
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
@@ -28,7 +36,11 @@ function MainApp() {
       {/* TOP APP BAR */}
       <View style={styles.topBar}>
         <View style={styles.topBarLeft}>
-          <Ionicons name="sparkles" size={20} color="#2563EB" style={{ marginRight: 6 }} />
+          <Image
+            source={require('./assets/icon.png')}
+            style={styles.topBarLogo}
+            resizeMode="cover"
+          />
           <Text style={styles.appTitle}>
             {activeTab === 'home'
               ? 'Tổng quan chi tiêu'
@@ -38,12 +50,36 @@ function MainApp() {
                 : 'Ghi chép giao dịch'
               : activeTab === 'stats'
               ? 'Thống kê & Báo cáo'
+              : activeTab === 'goals'
+              ? 'Mục tiêu tiết kiệm'
+              : activeTab === 'locket'
+              ? 'Khoảnh khắc chi tiêu'
               : 'Cài đặt & Danh mục'}
           </Text>
         </View>
-        <View style={styles.mvpBadge}>
-          <Text style={styles.mvpBadgeText}>PWA Mobile</Text>
-        </View>
+        <TouchableOpacity
+          style={[
+            styles.locketTopBtn,
+            activeTab === 'locket' && styles.locketTopBtnActive,
+          ]}
+          onPress={() => setActiveTab('locket')}
+          activeOpacity={0.75}
+        >
+          <Ionicons
+            name="camera"
+            size={16}
+            color={activeTab === 'locket' ? '#FFFFFF' : '#2563EB'}
+            style={{ marginRight: 4 }}
+          />
+          <Text
+            style={[
+              styles.locketTopBtnText,
+              activeTab === 'locket' && { color: '#FFFFFF' },
+            ]}
+          >
+            Khoảnh khắc
+          </Text>
+        </TouchableOpacity>
       </View>
 
       {/* MÀN HÌNH NỘI DUNG */}
@@ -51,10 +87,12 @@ function MainApp() {
         {activeTab === 'home' && <HomeScreen />}
         {activeTab === 'add' && <AddScreen />}
         {activeTab === 'stats' && <StatsScreen />}
+        {activeTab === 'goals' && <GoalsScreen />}
+        {activeTab === 'locket' && <LocketScreen />}
         {activeTab === 'settings' && <SettingsScreen />}
       </View>
 
-      {/* CUSTOM BOTTOM TAB BAR - 4 TABS */}
+      {/* CUSTOM BOTTOM TAB BAR - 5 TABS (GHI CHÉP Ở CHÍNH GIỮA) */}
       <View style={styles.bottomBarWrapper}>
         <View style={styles.bottomBar}>
           {/* TAB 1: TỔNG QUAN */}
@@ -99,7 +137,7 @@ function MainApp() {
             </Text>
           </TouchableOpacity>
 
-          {/* TAB 3: GHI CHÉP (+) NỔI BẬT */}
+          {/* TAB 3 (GIỮA): GHI CHÉP (+) NỔI BẬT */}
           <TouchableOpacity
             style={styles.tabItem}
             onPress={() => setActiveTab('add')}
@@ -113,7 +151,7 @@ function MainApp() {
             >
               <Ionicons
                 name={editingTransaction ? 'pencil' : 'add'}
-                size={22}
+                size={24}
                 color="#FFFFFF"
               />
             </View>
@@ -127,7 +165,28 @@ function MainApp() {
             </Text>
           </TouchableOpacity>
 
-          {/* TAB 4: CÀI ĐẶT */}
+          {/* TAB 4: MỤC TIÊU TIẾT KIỆM */}
+          <TouchableOpacity
+            style={styles.tabItem}
+            onPress={() => setActiveTab('goals')}
+            activeOpacity={0.7}
+          >
+            <Ionicons
+              name={activeTab === 'goals' ? 'flag' : 'flag-outline'}
+              size={22}
+              color={activeTab === 'goals' ? '#2563EB' : '#94A3B8'}
+            />
+            <Text
+              style={[
+                styles.tabText,
+                activeTab === 'goals' && styles.tabTextActive,
+              ]}
+            >
+              Mục tiêu
+            </Text>
+          </TouchableOpacity>
+
+          {/* TAB 5: CÀI ĐẶT */}
           <TouchableOpacity
             style={styles.tabItem}
             onPress={() => setActiveTab('settings')}
@@ -247,24 +306,35 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
+  topBarLogo: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    marginRight: 9,
+  },
   appTitle: {
     fontSize: 18,
     fontWeight: '800',
     color: '#0F172A',
   },
-  mvpBadge: {
+  locketTopBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
     backgroundColor: '#EFF6FF',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: '#DBEAFE',
   },
-  mvpBadgeText: {
-    fontSize: 10,
+  locketTopBtnActive: {
+    backgroundColor: '#2563EB',
+    borderColor: '#2563EB',
+  },
+  locketTopBtnText: {
+    fontSize: 12,
     fontWeight: '700',
     color: '#2563EB',
-    textTransform: 'uppercase',
   },
   screenContainer: {
     flex: 1,

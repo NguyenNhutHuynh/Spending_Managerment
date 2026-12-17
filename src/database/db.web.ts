@@ -1,7 +1,10 @@
 import {
+  AuthUser,
   Category,
   CategoryBreakdown,
   CycleTrendItem,
+  SavedBankAccount,
+  SavingsGoal,
   Setting,
   Transaction,
   TransactionType,
@@ -73,9 +76,10 @@ export function addTransaction(
   amount: number,
   type: TransactionType,
   note: string,
-  transactionDate: string
+  transactionDate: string,
+  photoUri?: string
 ): number {
-  return storageAdapter.addWebTransaction(categoryId, amount, type, note, transactionDate);
+  return storageAdapter.addWebTransaction(categoryId, amount, type, note, transactionDate, photoUri);
 }
 
 export function updateTransaction(
@@ -84,9 +88,10 @@ export function updateTransaction(
   amount: number,
   type: TransactionType,
   note: string,
-  transactionDate: string
+  transactionDate: string,
+  photoUri?: string
 ): void {
-  storageAdapter.updateWebTransaction(id, categoryId, amount, type, note, transactionDate);
+  storageAdapter.updateWebTransaction(id, categoryId, amount, type, note, transactionDate, photoUri);
 }
 
 export function deleteTransaction(id: number): void {
@@ -143,4 +148,69 @@ export function importDataFromJSON(jsonString: string): {
   transactionsCount: number;
 } {
   return storageAdapter.importWebDataFromJSON(jsonString);
+}
+
+export function getAuthSession(): AuthUser | null {
+  return storageAdapter.getWebAuthSession();
+}
+
+export function findUserByPhone(phone: string): { phone: string; name: string } | null {
+  return storageAdapter.findWebUserByPhone(phone);
+}
+
+export function registerWithPhone(phone: string, name: string): AuthUser {
+  return storageAdapter.registerWebWithPhone(phone, name);
+}
+
+export function loginWithPhone(phone: string): AuthUser {
+  return storageAdapter.loginWebWithPhone(phone);
+}
+
+export function loginAsGuest(): AuthUser {
+  return storageAdapter.loginWebAsGuest();
+}
+
+export function logoutAuth(): void {
+  storageAdapter.logoutWebAuth();
+}
+
+export function getTotalTransactionCount(): number {
+  return storageAdapter.getWebTotalTransactionCount();
+}
+
+export function getSavingsGoals(): SavingsGoal[] {
+  return storageAdapter.getWebSavingsGoals();
+}
+
+export function addSavingsGoal(
+  name: string,
+  targetAmount: number,
+  icon: string,
+  color: string
+): number {
+  return storageAdapter.addWebSavingsGoal(name, targetAmount, icon, color);
+}
+
+export function updateSavingsGoalAmount(id: number, newAmount: number): void {
+  storageAdapter.updateWebSavingsGoalAmount(id, newAmount);
+}
+
+export function deleteSavingsGoal(id: number): void {
+  storageAdapter.deleteWebSavingsGoal(id);
+}
+
+export function getSavedAccounts(): SavedBankAccount[] {
+  return storageAdapter.getWebSavedAccounts();
+}
+
+export function addSavedAccount(
+  accountNumber: string,
+  merchantName: string,
+  categoryId: number
+): number {
+  return storageAdapter.addWebSavedAccount(accountNumber, merchantName, categoryId);
+}
+
+export function deleteSavedAccount(id: number): void {
+  storageAdapter.deleteWebSavedAccount(id);
 }

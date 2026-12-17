@@ -35,6 +35,13 @@
       "expo-font",
       "expo-sharing",
       [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Ứng dụng cần quyền truy cập Camera để chụp ảnh món ăn và hóa đơn.",
+          "photosPermission": "Ứng dụng cần quyền truy cập Thư viện ảnh để đính kèm ảnh vào giao dịch."
+        }
+      ],
+      [
         "expo-notifications",
         {
           "icon": "./assets/icon.png",

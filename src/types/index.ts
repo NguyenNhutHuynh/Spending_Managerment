@@ -1,5 +1,12 @@
 export type TransactionType = 'income' | 'expense';
 
+export interface AuthUser {
+  phone: string;
+  name: string;
+  loggedInAt: string;
+  isGuest?: boolean;
+}
+
 export interface Setting {
   id: number;
   initial_balance: number;
@@ -24,6 +31,7 @@ export interface Transaction {
   note: string;
   transaction_date: string; // ISO string YYYY-MM-DDTHH:mm:ss
   created_at?: string;
+  photo_uri?: string;
   // Joined fields
   category_name?: string;
   category_icon?: string;
@@ -62,4 +70,22 @@ export interface CycleTrendItem {
   totalExpense: number;
   startISO: string;
   endISO: string;
+}
+
+export interface SavingsGoal {
+  id: number;
+  name: string;
+  target_amount: number;
+  current_amount: number;
+  icon: string;
+  color: string;
+  created_at?: string;
+}
+
+export interface SavedBankAccount {
+  id: number;
+  account_number: string;
+  merchant_name: string;
+  category_id: number;
+  created_at?: string;
 }

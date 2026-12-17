@@ -24,6 +24,7 @@ import {
 import { Category, TransactionType } from '../types';
 import { formatCurrency } from '../utils/dateCycle';
 import { scheduleDailyReminder, cancelDailyReminder } from '../utils/notifications';
+import { promptGuestUpgrade } from '../utils/guestLimits';
 
 // Danh sách biểu tượng phổ biến
 const POPULAR_ICONS = [
@@ -70,7 +71,7 @@ const PALETTE_COLORS = [
 ];
 
 export const SettingsScreen: React.FC = () => {
-  const { settings, notifyDataChanged, dataVersion } = useApp();
+  const { settings, notifyDataChanged, dataVersion, authUser, logout } = useApp();
 
   // Settings state
   const [initialBalanceInput, setInitialBalanceInput] = useState<string>(
@@ -119,6 +120,28 @@ export const SettingsScreen: React.FC = () => {
   useEffect(() => {
     loadCategories();
   }, [catTab, dataVersion]);
+
+  const handleLogout = () => {
+    const confirmMsg = authUser?.isGuest
+      ? 'Bạn muốn chuyển sang màn hình Đăng nhập / Đăng ký bằng số điện thoại?'
+      : 'Bạn có chắc chắn muốn đăng xuất khỏi tài khoản hiện tại? (Dữ liệu chi tiêu trên máy vẫn được giữ nguyên)';
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      if (window.confirm(confirmMsg)) {
+        logout();
+      }
+      return;
+    }
+
+    Alert.alert(authUser?.isGuest ? 'Đăng nhập tài khoản' : 'Đăng xuất', confirmMsg, [
+      { text: 'Hủy', style: 'cancel' },
+      {
+        text: authUser?.isGuest ? 'Đăng nhập' : 'Đăng xuất',
+        style: authUser?.isGuest ? 'default' : 'destructive',
+        onPress: () => logout(),
+      },
+    ]);
+  };
 
   // Lưu cài đặt chung (Số dư, Hạn mức & Chu kỳ)
   const handleSaveSettings = () => {
@@ -172,6 +195,10 @@ export const SettingsScreen: React.FC = () => {
 
   // Thêm danh mục mới
   const handleAddCategory = () => {
+    if (authUser?.isGuest) {
+      promptGuestUpgrade('Tạo danh mục mới', logout);
+      return;
+    }
     if (!newCatName.trim()) {
       Alert.alert('Chưa nhập tên', 'Vui lòng nhập tên cho danh mục mới.');
       return;
@@ -198,6 +225,10 @@ export const SettingsScreen: React.FC = () => {
 
   // Sao lưu toàn bộ dữ liệu ra file JSON
   const handleBackupJSON = async () => {
+    if (authUser?.isGuest) {
+      promptGuestUpgrade('Sao lưu dữ liệu (.JSON)', logout);
+      return;
+    }
     setIsBackupLoading(true);
     try {
       const jsonString = exportAllDataToJSON();
@@ -271,6 +302,10 @@ export const SettingsScreen: React.FC = () => {
 
   // Khôi phục dữ liệu từ file JSON
   const handleRestoreJSON = async () => {
+    if (authUser?.isGuest) {
+      promptGuestUpgrade('Khôi phục dữ liệu (.JSON)', logout);
+      return;
+    }
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const input = document.createElement('input');
       input.type = 'file';
@@ -371,6 +406,50 @@ export const SettingsScreen: React.FC = () => {
       showsVerticalScrollIndicator={Platform.OS === 'web'}
       keyboardShouldPersistTaps="handled"
     >
+      {/* KHỐI TÀI KHOẢN */}
+      <View style={styles.card}>
+        <View style={styles.accountRow}>
+          <View style={styles.accountAvatar}>
+            <Ionicons
+              name={authUser?.isGuest ? 'person-outline' : 'person'}
+              size={22}
+              color="#FFFFFF"
+            />
+          </View>
+          <View style={styles.accountInfo}>
+            <Text style={styles.accountName}>{authUser?.name || 'Người dùng'}</Text>
+            <Text style={styles.accountPhone}>
+              {authUser?.isGuest
+                ? 'Đang dùng chế độ khách (chưa liên kết SĐT)'
+                : authUser?.phone || 'Đã xác thực SĐT'}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={[
+              styles.logoutBtn,
+              authUser?.isGuest ? styles.loginActionBtn : null,
+            ]}
+            onPress={handleLogout}
+            activeOpacity={0.75}
+          >
+            <Ionicons
+              name={authUser?.isGuest ? 'log-in-outline' : 'log-out-outline'}
+              size={16}
+              color={authUser?.isGuest ? '#2563EB' : '#DC2626'}
+              style={{ marginRight: 4 }}
+            />
+            <Text
+              style={[
+                styles.logoutBtnText,
+                authUser?.isGuest ? styles.loginActionBtnText : null,
+              ]}
+            >
+              {authUser?.isGuest ? 'Đăng nhập' : 'Đăng xuất'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
       {/* KHỐI CÀI ĐẶT CHUNG */}
       <View style={styles.card}>
         <View style={styles.cardHeader}>
@@ -536,24 +615,42 @@ export const SettingsScreen: React.FC = () => {
 
         <View style={styles.dataActionRow}>
           <TouchableOpacity
-            style={[styles.dataActionBtn, styles.backupBtn, isBackupLoading && styles.btnDisabled]}
+            style={[
+              styles.dataActionBtn,
+              styles.backupBtn,
+              (isBackupLoading || authUser?.isGuest) && styles.btnDisabled,
+            ]}
             onPress={handleBackupJSON}
             disabled={isBackupLoading || isRestoreLoading}
             activeOpacity={0.8}
           >
-            <Ionicons name="download-outline" size={18} color="#FFFFFF" style={{ marginRight: 8 }} />
+            <Ionicons
+              name={authUser?.isGuest ? 'lock-closed-outline' : 'download-outline'}
+              size={18}
+              color="#FFFFFF"
+              style={{ marginRight: 8 }}
+            />
             <Text style={styles.dataActionBtnText}>
               {isBackupLoading ? 'Đang sao lưu...' : 'Sao lưu dữ liệu (.JSON)'}
             </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.dataActionBtn, styles.restoreBtn, isRestoreLoading && styles.btnDisabled]}
+            style={[
+              styles.dataActionBtn,
+              styles.restoreBtn,
+              (isRestoreLoading || authUser?.isGuest) && styles.btnDisabled,
+            ]}
             onPress={handleRestoreJSON}
             disabled={isBackupLoading || isRestoreLoading}
             activeOpacity={0.8}
           >
-            <Ionicons name="refresh-outline" size={18} color="#1E293B" style={{ marginRight: 8 }} />
+            <Ionicons
+              name={authUser?.isGuest ? 'lock-closed-outline' : 'refresh-outline'}
+              size={18}
+              color="#1E293B"
+              style={{ marginRight: 8 }}
+            />
             <Text style={styles.restoreBtnText}>
               {isRestoreLoading ? 'Đang khôi phục...' : 'Khôi phục từ file (.JSON)'}
             </Text>
@@ -1041,6 +1138,54 @@ const styles = StyleSheet.create({
     color: '#475569',
   },
   quickBudgetChipTextActive: {
+    color: '#2563EB',
+  },
+  accountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  accountAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#2563EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  accountInfo: {
+    flex: 1,
+  },
+  accountName: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  accountPhone: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  logoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  loginActionBtn: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#BFDBFE',
+  },
+  logoutBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#DC2626',
+  },
+  loginActionBtnText: {
     color: '#2563EB',
   },
 });
